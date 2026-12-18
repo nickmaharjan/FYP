@@ -194,7 +194,10 @@ class MVTAdapter(Adapter):
             return ctx.mvt_mode
         if ctx.evidence.suffix.lower() == ".ab" or (ctx.evidence / "apps").is_dir():
             return "backup"
-        if ctx.evidence.is_dir() and list(ctx.evidence.glob("bugreport*.txt")):
+        # adb bugreport names its main file bugreport-*.txt on most phones and dumpstate-*.txt on Samsung;
+        # main_entry.txt (which names that file) is present in both.
+        if ctx.evidence.is_dir() and any(next(ctx.evidence.glob(pattern), None)
+                                         for pattern in ("bugreport*.txt", "main_entry.txt", "dumpstate-*.txt")):
             return "bugreport"
         return None
 

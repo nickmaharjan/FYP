@@ -1,4 +1,5 @@
 """Create verified working copies; never pass the original evidence to tools."""
+import json
 import os
 import re
 import string
@@ -92,15 +93,33 @@ def image_segments(path):
     return segments, problem
 
 
-def archive_target(name, root, seen):
+WINDOWS_INVALID = '<>:"|?*'
+RESERVED_NAMES = {"CON", "PRN", "AUX", "NUL", *[f"COM{i}" for i in range(10)], *[f"LPT{i}" for i in range(10)]}
+
+
+def windows_safe(part):
+    """A name part Windows can store: invalid characters become "_", trailing dots/spaces and device names
+    are neutralised. Real phone archives (for example Samsung bug reports) use names like "service@2.0::IFoo"."""
+    cleaned = "".join("_" if char in WINDOWS_INVALID or ord(char) < 32 else char for char in part)
+    if cleaned.rstrip(" .") != cleaned:
+        cleaned = cleaned.rstrip(" .") + "_"
+    if cleaned.split(".")[0].upper() in RESERVED_NAMES:
+        cleaned = "_" + cleaned
+    return cleaned
+
+
+def archive_target(name, root, seen, renamed=None):
     normalized = name.replace("\\", "/")
     parts = PurePosixPath(normalized).parts
-    if not parts or normalized.startswith("/") or any(
-        part in ("..", ".") or ":" in part or part.rstrip(" .") != part or
-        part.split(".")[0].upper() in {"CON", "PRN", "AUX", "NUL", *[f"COM{i}" for i in range(10)], *[f"LPT{i}" for i in range(10)]}
-        for part in parts
-    ):
+    # Path tricks are refused outright; characters Windows cannot store are renamed and recorded.
+    if not parts or normalized.startswith("/") or any(part in ("..", ".") for part in parts):
         raise ValueError(f"Unsafe archive entry: {name}")
+    safe = tuple(windows_safe(part) for part in parts)
+    if safe != parts:
+        if renamed is None:
+            raise ValueError(f"Unsafe archive entry: {name}")
+        renamed.append({"original": name, "stored_as": "/".join(safe)})
+        parts = safe
     key = "/".join(parts).casefold()
     if key in seen:
         raise ValueError(f"Duplicate archive entry: {name}")
@@ -111,9 +130,12 @@ def archive_target(name, root, seen):
     return destination
 
 
+RENAMED_ENTRIES = "renamed-entries.json"
+
+
 def unpack(source, target, max_bytes, max_files=100000):
     target.mkdir()
-    total, count, seen = 0, 0, set()
+    total, count, seen, renamed = 0, 0, set(), []
     if zipfile.is_zipfile(source):
         with zipfile.ZipFile(source) as archive:
             for member in archive.infolist():
@@ -125,7 +147,7 @@ def unpack(source, target, max_bytes, max_files=100000):
                 count += 1
                 if total > max_bytes or count > max_files:
                     raise ValueError("Archive exceeds configured extraction limit")
-                path = archive_target(member.filename, target, seen)
+                path = archive_target(member.filename, target, seen, renamed)
                 path.parent.mkdir(parents=True, exist_ok=True)
                 with archive.open(member) as reader, path.open("xb") as writer:
                     shutil.copyfileobj(reader, writer)
@@ -140,10 +162,13 @@ def unpack(source, target, max_bytes, max_files=100000):
                 count += 1
                 if total > max_bytes or count > max_files:
                     raise ValueError("Archive exceeds configured extraction limit")
-                path = archive_target(member.name, target, seen)
+                path = archive_target(member.name, target, seen, renamed)
                 path.parent.mkdir(parents=True, exist_ok=True)
                 with archive.extractfile(member) as reader, path.open("xb") as writer:
                     shutil.copyfileobj(reader, writer)
+    if renamed:
+        # Kept beside (not inside) the extracted evidence so tools never see it as device data.
+        (target.parent / RENAMED_ENTRIES).write_text(json.dumps(renamed, indent=2, ensure_ascii=False), encoding="utf-8")
     return target
 
 
