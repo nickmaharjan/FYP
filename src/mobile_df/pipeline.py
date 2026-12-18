@@ -8,7 +8,7 @@ from pathlib import Path
 from .adapters import ADAPTERS, Context
 from .config import doctor, load_config
 from .core import TOOL_NAMES, artifact, correlate, sha256, utc_now, write_json
-from .evidence import detect_kind, image_segments, inventory, is_link, stage
+from .evidence import RENAMED_ENTRIES, detect_kind, image_segments, inventory, is_link, stage
 from .report import render_report
 
 
@@ -87,6 +87,13 @@ def analyze(evidence, output, case_id="case-001", yara_rules=None, timeout=300, 
         write_json(output / "manifest.json", result["inventory"])
         notify("Creating and verifying working copy")
         staged = stage(evidence, output, result["inventory"], kind, int(max_extract_gb * 1024**3))
+        renamed_log = output / "working" / RENAMED_ENTRIES
+        if renamed_log.is_file():
+            renamed = json.loads(renamed_log.read_text(encoding="utf-8"))
+            result["warnings"].append(
+                f"{len(renamed)} archive entr{'y' if len(renamed) == 1 else 'ies'} had characters Windows cannot store "
+                f"and {'was' if len(renamed) == 1 else 'were'} renamed (e.g. {renamed[0]['original']} -> "
+                f"{renamed[0]['stored_as']}); the full list is in working/{RENAMED_ENTRIES}")
         for item in result["inventory"]:
             result["findings"].append(artifact("inventory", "file", item["path"], item))
         for label, path in (("yara_rules", rules), ("iocs", indicators)):
