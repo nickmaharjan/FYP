@@ -139,6 +139,8 @@ def analyze(evidence, output, case_id="case-001", yara_rules=None, timeout=300, 
                     if len(findings) >= max_findings:
                         run["status"] = "partial"
                         run["reason"] = "Finding limit reached; inspect raw output for remaining records"
+                    if adapter.name in ctx.limit_notes:
+                        run.update(status="partial", reason=ctx.limit_notes[adapter.name])
                 except Exception as exc:
                     run.update(status="failed", reason=f"{type(exc).__name__}: {exc}")
                 run["steps"] = ctx.steps[before:]
@@ -147,6 +149,8 @@ def analyze(evidence, output, case_id="case-001", yara_rules=None, timeout=300, 
                     if step["status"] != "success" and run["status"] != "failed":
                         run.update(status=step["status"],
                                    reason=step.get("reason") or "Tool did not complete successfully; inspect logs")
+                        if adapter.name in ctx.limit_notes:
+                            run["reason"] += ". " + ctx.limit_notes[adapter.name]
                 notify(f"{adapter.name}: {run['status']} ({run['findings_count']} findings)")
             write_status()
         notify("Verifying original evidence after analysis")

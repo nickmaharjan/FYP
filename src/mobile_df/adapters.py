@@ -1,5 +1,7 @@
 """Tool adapters: commands, applicability, and provenance-preserving parsers."""
+import collections
 import csv
+import itertools
 import json
 import os
 import subprocess
@@ -11,7 +13,9 @@ from pathlib import Path
 
 from .config import command_for, plaso_docker_image
 from .core import artifact, relative_source, timestamp_from
+from .limits import describe, plan
 from .runner import execute
+from .summary import categorize
 
 
 @dataclass
@@ -31,6 +35,7 @@ class Context:
     steps: list = field(default_factory=list)
     segments: list = field(default_factory=list)     # every file of a split disk image, first segment first
     segment_problem: str | None = None
+    limit_notes: dict = field(default_factory=dict)    # tool name -> what the finding limit trimmed
 
     def run(self, name, command, env=None):
         env = dict(env or {})
@@ -66,6 +71,27 @@ def json_lines(path, limit):
     return values
 
 
+def fair_json_lines(path, limit):
+    """Findings from a JSON-lines file, sharing limit between categories and tables; returns (findings, note)."""
+    def records():
+        with path.open(encoding="utf-8-sig", errors="replace") as stream:
+            for line in stream:
+                if line.strip():
+                    try:
+                        value = json.loads(line)
+                    except ValueError:
+                        continue      # a tool stopped by the time limit leaves its last line half written
+                    yield (categorize(value), (value["path"], str(value["detail"].get("table", "")))), value
+
+    counts = collections.Counter(key for key, _ in records())
+    quotas, taken, values = plan(counts, limit), collections.Counter(), []
+    for key, value in records():
+        if taken[key] < quotas[key]:
+            taken[key] += 1
+            values.append(value)
+    return values, describe(counts, quotas, lambda group: f"{Path(group[0]).name} {group[1]}".strip())
+
+
 class SQLiteAdapter(Adapter):
     name = "sqlite"
 
@@ -89,7 +115,10 @@ class SQLiteAdapter(Adapter):
             step["status"] = "partial"
             step["reason"] = (f"SQLite could not read {' and '.join(parts)} (corrupt, encrypted or unsupported)"
                               f"{': ' + names if names else ''}; see analysis_error findings")
-        return json_lines(ctx.output / step["stdout_log"], ctx.max_findings)
+        values, note = fair_json_lines(ctx.output / step["stdout_log"], ctx.max_findings)
+        if note:
+            ctx.limit_notes[self.name] = note
+        return values
 
     @staticmethod
     def summary(path):
@@ -157,28 +186,40 @@ class AleappAdapter(Adapter):
         # ALEAPP puts whole JSON documents and web-storage values into single cells; csv's default
         # 128 KB cell limit made one such report abort the parse and lose every other report.
         csv.field_size_limit(min(sys.maxsize, 2**31 - 1))
-        results, unreadable = [], []
-        reports = sorted(directory.rglob("*.tsv"))
-        for path in reports:
-            report = path.relative_to(ctx.output).as_posix()
+        results, unreadable, counts = [], [], {}
+        reports = {path.relative_to(ctx.output).as_posix(): path for path in sorted(directory.rglob("*.tsv"))}
+
+        def rows(report):
+            with reports[report].open(encoding="utf-8-sig", errors="replace", newline="") as stream:
+                yield from csv.DictReader(stream, delimiter="\t")
+
+        # First pass: count each report's rows, so the finding limit can be shared instead of first come, first served.
+        for report, path in reports.items():
+            key = (categorize({"source": self.name, "provenance": {"output": report}}), report)
+            counts[key] = 0
             try:
-                with path.open(encoding="utf-8-sig", errors="replace", newline="") as stream:
-                    reader = csv.DictReader(stream, delimiter="\t")
-                    for index, row in enumerate(reader):
-                        stamp, basis = timestamp_from(row)
-                        source = next((v for k, v in row.items() if k and k.lower() in ("source", "source file", "source_file", "source path")), "")
-                        results.append(artifact(self.name, "android_artifact",
-                                               relative_source(source, ctx.evidence) if source else f"tool-output:{report}",
-                                               dict(row), stamp, basis,
-                                               provenance={"output": report, "row": index + 2}))
-                        if len(results) >= ctx.max_findings:
-                            return results
+                for _ in rows(report):
+                    counts[key] += 1
             except (csv.Error, OSError) as exc:
-                # Keep the rows already read and every other report; record what could not be read.
+                # Keep the rows before the problem and every other report; record what could not be read.
                 unreadable.append(path.stem)
                 results.append(artifact(self.name, "analysis_error", f"tool-output:{report}",
                                         {"error": f"{type(exc).__name__}: {exc}"}, severity="warning",
                                         provenance={"output": report}))
+        quotas = plan(counts, max(0, ctx.max_findings - len(results)))
+        for (_, report), quota in quotas.items():
+            if not quota:
+                continue
+            for index, row in enumerate(itertools.islice(rows(report), quota)):
+                stamp, basis = timestamp_from(row)
+                source = next((v for k, v in row.items() if k and k.lower() in ("source", "source file", "source_file", "source path")), "")
+                results.append(artifact(self.name, "android_artifact",
+                                        relative_source(source, ctx.evidence) if source else f"tool-output:{report}",
+                                        dict(row), stamp, basis,
+                                        provenance={"output": report, "row": index + 2}))
+        note = describe(counts, quotas, lambda report: Path(report).stem)
+        if note:
+            ctx.limit_notes[self.name] = note
         if unreadable and step["status"] == "success":
             step["status"] = "partial"
             step["reason"] = (f"Could not read {len(unreadable)} of {len(reports)} ALEAPP reports: "

@@ -201,6 +201,19 @@ Tests: `tests/test_sqlite_robustness.py`.
 
 Still open from this run: the per-tool 50,000-finding cap is too low for a whole phone. ALEAPP lost about 15,500 rows from the case view (they remain in its raw output), and SQLite rows beyond the cap are only in the raw log. A per-report cap or a higher limit is needed.
 
+**Update, 25 December 2026:** the limit is now shared between categories, then between reports or tables. Re-reading the saved tool output of two public phone images with the same 50,000 limit gave:
+
+| Case (50,000 findings per tool) | Before | After |
+|---|---|---|
+| Android 11: SQLite databases represented | 331 | 1,832 |
+| Android 11: ALEAPP reports represented | 168 | 263 (all) |
+| Android 11: message findings, SQLite / ALEAPP | 452 / 443 | 3,673 / 1,814 |
+| Android 10: SQLite databases represented | 419 | 1,346 |
+| Android 10: ALEAPP reports represented | 119 | 196 (all) |
+| Android 10: message findings, SQLite / ALEAPP | 809 / 294 | 4,040 / 1,391 |
+
+Only 4 ALEAPP reports were trimmed in each case, mainly Netstats and usage statistics. Both images hold app data under a second path, so some of the added records are second copies.
+
 ## Remaining evaluation
 
 Plaso has now run for real through Docker (above), but its whole-disk timeline exceeds the finding cap. MVT bugreport/AndroidQF modes need their own fixtures. One public Android 9 extraction has now been analysed (above); more Android versions, additional application schemas, larger datasets, encrypted inputs and manual-versus-automated coverage comparisons remain necessary for the proposal's final academic evaluation. Raw image recovery was verified using FAT12, not Android ext4/F2FS. No forensic accuracy or speedup claim is made beyond these tests.
