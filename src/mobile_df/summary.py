@@ -12,6 +12,8 @@ import re
 from datetime import datetime
 from pathlib import PurePosixPath
 
+from .items import LABELS as ITEM_LABELS, count as count_items
+
 # (key, label, short explanation) in display order.
 CATEGORIES = (
     ("messages", "Messages", "Texts, chats and emails"),
@@ -209,6 +211,11 @@ def case_overview(result):
                 + (", ".join(tools[:-1]) + " and " + tools[-1] if len(tools) > 1 else tools[0]) + ". "
                 + ("The evidence was not changed by the analysis." if integrity == "verified"
                    else "Check the evidence integrity below."))
+    distinct = count_items(findings)
+    if distinct:
+        parts = [f"{items:,} {ITEM_LABELS[kind] if items != 1 else ITEM_LABELS[kind][:-1]}" for kind, (items, _) in distinct.items()]
+        headline += (" Counting an item once when several tools or copies report it, there are "
+                     + (", ".join(parts[:-1]) + " and " + parts[-1] if len(parts) > 1 else parts[0]) + ".")
     if not any(key in groups for key in USER_ACTIVITY):
         attention.append("No user activity (messages, web history, apps used and so on) was found by the tools "
                          "that ran. For a phone extraction use ALEAPP; for a computer disk use Plaso.")

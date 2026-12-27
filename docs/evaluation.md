@@ -233,3 +233,18 @@ Run with the installed tools on Windows 11:
 | Printable report from the public Android 10 case (101,999 findings) | 15 pages, made in 17 s |
 
 The Android parsers have not been timed on a whole phone, because the large images are no longer on this computer.
+
+## Same item from several tools, and time columns (27 December 2026)
+
+Saved SQLite and ALEAPP output of the two public phone images, read again without a finding limit:
+
+| | Records | Distinct items |
+|---|---|---|
+| Android 11: text messages | 180 | 27, the same 27 messages with text as in the answer sheet |
+| Android 11: calls / web visits | 62 / 343 | 18 / 110 |
+| Android 10: text messages (24 SMS, 7 MMS) | 234 | 31 |
+| Android 10: calls / web visits | 88 / 63 | 18 / 19 |
+
+Every message above was reported by both SQLite and ALEAPP. Items are matched only on equal time (to the second) and equal content.
+
+Time columns are now recognized by name (for example `Call Date`, `Message Timestamp`, `purchase_time`). On Android 11, 42,487 of 93,648 ALEAPP rows now have a time for the timeline, up from 25,051.

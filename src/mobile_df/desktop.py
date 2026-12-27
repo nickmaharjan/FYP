@@ -21,6 +21,7 @@ from .case_library import (archive_case, delete_case, export_findings_csv, facet
                            filter_timeline, list_archived, list_cases, load_case,
                            rerun_options, restore_case)
 from .config import doctor, load_config
+from .items import merge, sources as reported_by
 from .pipeline import analyze
 from .preview import locate, thumbnail
 from .progress import ProgressModel
@@ -759,7 +760,11 @@ class DesktopApp:
         self._labelled(bar, "SOURCE", self._combo(bar, source, sources, 12))
         self._labelled(bar, "SEVERITY", self._combo(bar, severity, severities, 10))
         self._labelled(bar, "SEARCH", self._entry(bar, query, width=26))
-        count = tk.Label(bar, text="", bg=PALETTE["page"], fg=PALETTE["muted"], font=(FONT, 9))
+        options = tk.Frame(tab, bg=PALETTE["page"])
+        options.pack(fill="x", pady=(0, 8))
+        merged = tk.BooleanVar(value=True)
+        ttk.Checkbutton(options, text="Show the same item once", variable=merged, style="DF.TCheckbutton").pack(side="left", padx=(0, 12))
+        count = tk.Label(options, text="", bg=PALETTE["page"], fg=PALETTE["muted"], font=(FONT, 9))
         count.pack(side="left")
         lower = tk.Frame(tab, bg=PALETTE["page"])
         lower.pack(side="bottom", fill="x", pady=(8, 0))
@@ -770,8 +775,8 @@ class DesktopApp:
         detail.pack(side="left", fill="both", expand=True)
         # Readable "what" first; tool, kind and raw values stay in the details panel below.
         table = self._table(tab, (("category", "CATEGORY", 120), ("time", "TIME (UTC)", 140),
-                                  ("source", "TOOL", 75), ("what", "WHAT", 760)))
-        shown, current = {}, []
+                                  ("source", "TOOL", 120), ("what", "WHAT", 715)))
+        shown, current, others = {}, [], {}
 
         def refresh(*_):
             table.delete(*table.get_children())
@@ -780,13 +785,19 @@ class DesktopApp:
             rows = filter_findings(findings, source.get(), severity.get(), query.get(),
                                    include_inventory=wanted == "evidence")
             current[:] = [item for item in rows if not wanted or categories.get(id(item)) == wanted]
+            records = len(current)
+            others.clear()
+            if merged.get():
+                current[:], found = merge(current)
+                others.update(found)
             for item in current[:MAX_TABLE_ROWS]:
                 iid = table.insert("", "end", values=(LABELS.get(categories.get(id(item)), ""),
-                                                      _short_time(item.get("timestamp")), item.get("source", ""),
+                                                      _short_time(item.get("timestamp")), reported_by(item, others),
                                                       describe(item)))
                 shown[iid] = item
             suffix = f" (first {MAX_TABLE_ROWS} shown)" if len(current) > MAX_TABLE_ROWS else ""
-            count.configure(text=f"{len(current)} finding(s){suffix}")
+            repeats = f", {records - len(current)} repeats merged" if records > len(current) else ""
+            count.configure(text=f"{len(current)} finding(s){suffix}{repeats}")
 
         def select(_event):
             selection = table.selection()
@@ -796,6 +807,10 @@ class DesktopApp:
             if item:
                 detail.insert("1.0", describe(item) + "\n\nTechnical details (as recorded by the tool):\n"
                               + json.dumps(item, ensure_ascii=False, indent=2))
+                same = others.get(id(item))
+                if same:
+                    detail.insert("2.0", "\nAlso reported by: " + "; ".join(
+                        f"{f.get('source')} {f.get('path')} [{f.get('id')}]" for f in same) + "\n")
             detail.configure(state="disabled")
             path = locate(folder, item) if item else None
             picture.pack_forget()
@@ -816,8 +831,8 @@ class DesktopApp:
                 export_findings_csv(current, path)
                 messagebox.showinfo("Export complete", f"{len(current)} finding(s) written to\n{path}")
 
-        self._button(bar, "Export CSV", export).pack(side="right")
-        for variable in (category, source, severity, query):
+        self._button(options, "Export CSV", export).pack(side="right")
+        for variable in (category, source, severity, query, merged):
             variable.trace_add("write", refresh)
         table.bind("<<TreeviewSelect>>", select)
         refresh()
@@ -879,7 +894,7 @@ class DesktopApp:
 
     def _correlations_tab(self, notebook, result):
         tab = tk.Frame(notebook, bg=PALETTE["page"])
-        tk.Label(tab, text="Exact shared values across tools. Association does not establish causation or compromise.",
+        tk.Label(tab, text="The same item reported by several tools, and exact values shared across tools. Association does not establish causation or compromise.",
                  bg=PALETTE["page"], fg=PALETTE["muted"], font=(FONT, 9)).pack(anchor="w", pady=10)
         table = self._table(tab, (("type", "TYPE", 90), ("sources", "SOURCES", 200), ("count", "FINDINGS", 80),
                                   ("value", "VALUE", 520)))

@@ -9,6 +9,7 @@ from .adapters import ADAPTERS, Context
 from .config import doctor, load_config
 from .core import TOOL_NAMES, artifact, correlate, sha256, utc_now, write_json
 from .evidence import detect_kind, image_segments, inventory, is_link, stage, unpack_warnings
+from .items import correlations as item_correlations
 from .report import render_report
 from .settings import plaso_range
 
@@ -164,7 +165,7 @@ def analyze(evidence, output, case_id="case-001", yara_rules=None, timeout=300, 
                                "checked_utc": utc_now(), "method": "Full SHA-256, path, size and mtime comparison before and after analysis"}
         if after != result["inventory"]:
             result["warnings"].append("Original evidence changed during analysis; this case requires review")
-        result["correlations"] = correlate(result["findings"])
+        result["correlations"] = item_correlations(result["findings"]) + correlate(result["findings"])
         result["timeline"] = sorted([f for f in result["findings"] if f["timestamp"]], key=lambda f: (f["timestamp"], f["id"]))
         if not result["inventory"]:
             result["warnings"].append("Evidence contains no files; nothing was analysed")

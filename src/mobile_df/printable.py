@@ -11,6 +11,7 @@ import tempfile
 from pathlib import Path
 
 from .core import sha256, utc_now
+from .items import merge, sources
 from .summary import CATEGORIES, LABELS, case_overview, describe, group_findings
 
 HTML_NAME, PDF_NAME = "printable-report.html", "printable-report.pdf"
@@ -108,10 +109,13 @@ def render(result, examiner="", per_category=25, manifest_hash=None):
     for key, _, _ in CATEGORIES:
         if key not in DETAILED or not groups.get(key):
             continue
-        rows = select(groups[key], per_category)
-        parts.append(f"<h3>{_text(LABELS[key])}: {len(rows):,} of {len(groups[key]):,} shown</h3>" + _table(
-            ("Time (UTC)", "Tool", "Finding", "Finding ID"),
-            [(_stamp(f.get("timestamp")), _text(f.get("source")), _text(sentence),
+        distinct, others = merge(groups[key])
+        rows = select(distinct, per_category)
+        repeated = len(groups[key]) - len(distinct)
+        parts.append(f"<h3>{_text(LABELS[key])}: {len(rows):,} of {len(distinct):,} shown"
+                     + (f" ({repeated:,} repeats of the same items merged)" if repeated else "") + "</h3>" + _table(
+            ("Time (UTC)", "Reported by", "Finding", "Finding ID"),
+            [(_stamp(f.get("timestamp")), _text(sources(f, others)), _text(sentence),
               f'<span class=hash>{_text(str(f.get("id"))[:12])}</span>') for f, sentence in rows],
             ("time", "tool", "", "tool")))
 

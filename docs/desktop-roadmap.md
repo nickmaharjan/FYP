@@ -77,7 +77,8 @@ Gate status: (1) create/resume/review: done. (2) discover and install supported 
   - Whole-disk images: the partition is found automatically when the image offset is 0.
   - Phone archives that contain links are unpacked; the links are listed, not created.
   - Pictures can be previewed in the findings list.
-- Still open: merging the same item reported by two different tools; clean-machine install test; newer public Android images; performance and usability tests.
+  - The same message, call or web visit reported by several tools is shown once, with every source; many more time columns reach the timeline.
+- Still open: clean-machine install test; newer public Android images; performance and usability tests.
 
 ## Proposed work split to reach 50% by September 20, 2027
 
