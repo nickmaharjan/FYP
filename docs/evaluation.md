@@ -214,6 +214,8 @@ Still open from this run: the per-tool 50,000-finding cap is too low for a whole
 
 Only 4 ALEAPP reports were trimmed in each case, mainly Netstats and usage statistics. Both images hold app data under a second path, so some of the added records are second copies.
 
+**Identical copies, 27 December 2026:** 44,702 of the 88,294 files in the Android 11 extraction are byte-identical copies, mostly `data/user/0` mirroring `data/data`. SQLite and YARA now analyse identical content once. Applied to that case's saved output, this skips 973 of 1,832 databases (263,884 records become 146,166) and 131 of 338 files with YARA matches (840 matches become 542). The skipped copies' output was compared with the output of the file kept: none differed. The tools were not re-run on the image, so the time saved has not been measured.
+
 ## Remaining evaluation
 
 Plaso has now run for real through Docker (above), but its whole-disk timeline exceeds the finding cap. MVT bugreport/AndroidQF modes need their own fixtures. One public Android 9 extraction has now been analysed (above); more Android versions, additional application schemas, larger datasets, encrypted inputs and manual-versus-automated coverage comparisons remain necessary for the proposal's final academic evaluation. Raw image recovery was verified using FAT12, not Android ext4/F2FS. No forensic accuracy or speedup claim is made beyond these tests.
