@@ -22,6 +22,7 @@ from .case_library import (archive_case, delete_case, export_findings_csv, facet
                            rerun_options, restore_case)
 from .config import doctor, load_config
 from .pipeline import analyze
+from .preview import locate, thumbnail
 from .progress import ProgressModel
 from .settings import DEFAULTS, load_settings, save_settings, selected_tools
 from .summary import CATEGORIES, LABELS, case_overview, categorize, describe
@@ -565,7 +566,7 @@ class DesktopApp:
             tk.Label(cell, text=str(value), bg=PALETTE["surface"], fg=color, font=(FONT, 15, "bold")).pack(anchor="w")
         tabs = ttk.Notebook(self.content, style="DF.TNotebook")
         tabs.pack(fill="both", expand=True)
-        findings_tab, show_category = self._findings_tab(tabs, result)
+        findings_tab, show_category = self._findings_tab(tabs, result, folder)
 
         def open_category(key):
             show_category(key)
@@ -738,7 +739,7 @@ class DesktopApp:
                  font=(FONT, 9), wraplength=1000, justify="left").pack(anchor="w")
         return outer
 
-    def _findings_tab(self, notebook, result):
+    def _findings_tab(self, notebook, result, folder):
         """Returns (tab, show_category) so the summary can open a category directly."""
         tab = tk.Frame(notebook, bg=PALETTE["page"])
         findings = result.get("findings") or []
@@ -754,9 +755,13 @@ class DesktopApp:
         self._labelled(bar, "SEARCH", self._entry(bar, query, width=26))
         count = tk.Label(bar, text="", bg=PALETTE["page"], fg=PALETTE["muted"], font=(FONT, 9))
         count.pack(side="left")
-        detail = tk.Text(tab, height=7, bg=PALETTE["surface"], fg=PALETTE["ink"], relief="flat", bd=0,
+        lower = tk.Frame(tab, bg=PALETTE["page"])
+        lower.pack(side="bottom", fill="x", pady=(8, 0))
+        # Shown only for pictures, from the case's working copy; click it for a larger view.
+        picture = tk.Label(lower, bg=PALETTE["surface"], fg=PALETTE["muted"], font=(FONT, 9), cursor="hand2")
+        detail = tk.Text(lower, height=9, bg=PALETTE["surface"], fg=PALETTE["ink"], relief="flat", bd=0,
                          font=("Consolas", 9), wrap="word", padx=12, pady=10, state="disabled")
-        detail.pack(side="bottom", fill="x", pady=(8, 0))
+        detail.pack(side="left", fill="both", expand=True)
         # Readable "what" first; tool, kind and raw values stay in the details panel below.
         table = self._table(tab, (("category", "CATEGORY", 120), ("time", "TIME (UTC)", 140),
                                   ("source", "TOOL", 75), ("what", "WHAT", 760)))
@@ -786,6 +791,13 @@ class DesktopApp:
                 detail.insert("1.0", describe(item) + "\n\nTechnical details (as recorded by the tool):\n"
                               + json.dumps(item, ensure_ascii=False, indent=2))
             detail.configure(state="disabled")
+            path = locate(folder, item) if item else None
+            picture.pack_forget()
+            picture.unbind("<Button-1>")
+            if path:
+                self._show_picture(picture, path, (230, 160))
+                picture.bind("<Button-1>", lambda _e: self._enlarge_picture(path))
+                picture.pack(side="right", padx=(8, 0), fill="y")
 
         def export():
             if not current:
@@ -808,6 +820,27 @@ class DesktopApp:
             category.set(LABELS.get(key, "") if key in present else "")
 
         return tab, show_category
+
+    def _show_picture(self, label, path, size):
+        try:
+            small = thumbnail(path, size)        # raises ValueError when Pillow is missing
+            from PIL import ImageTk
+            image = ImageTk.PhotoImage(small, master=self.root)
+        except ValueError as exc:
+            label.configure(image="", text=str(exc), padx=12)
+            return False
+        label.configure(image=image, text="", padx=0)
+        label.image = image            # Tk does not keep its own reference
+        return True
+
+    def _enlarge_picture(self, path):
+        window = tk.Toplevel(self.root, bg=PALETTE["page"])
+        window.title(path.name)
+        label = tk.Label(window, bg=PALETTE["page"], fg=PALETTE["ink"])
+        label.pack(padx=12, pady=12)
+        self._show_picture(label, path, (1000, 680))
+        tk.Label(window, text=f"Working copy: {path}", bg=PALETTE["page"], fg=PALETTE["muted"], font=(FONT, 8),
+                 wraplength=960).pack(padx=12, pady=(0, 12))
 
     def _timeline_tab(self, notebook, result):
         tab = tk.Frame(notebook, bg=PALETTE["page"])
