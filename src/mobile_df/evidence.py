@@ -1,4 +1,5 @@
 """Create verified working copies; never pass the original evidence to tools."""
+import collections
 import json
 import os
 import re
@@ -131,18 +132,20 @@ def archive_target(name, root, seen, renamed=None):
 
 
 RENAMED_ENTRIES = "renamed-entries.json"
+SKIPPED_ENTRIES = "skipped-entries.json"
 
 
 def unpack(source, target, max_bytes, max_files=100000):
     target.mkdir()
-    total, count, seen, renamed = 0, 0, set(), []
+    total, count, seen, renamed, skipped = 0, 0, set(), [], []
     if zipfile.is_zipfile(source):
         with zipfile.ZipFile(source) as archive:
             for member in archive.infolist():
                 if member.is_dir():
                     continue
                 if stat.S_ISLNK(member.external_attr >> 16):
-                    raise ValueError("Archive symbolic links are not supported")
+                    skipped.append({"entry": member.filename, "type": "symbolic link"})
+                    continue
                 total += member.file_size
                 count += 1
                 if total > max_bytes or count > max_files:
@@ -157,7 +160,12 @@ def unpack(source, target, max_bytes, max_files=100000):
                 if member.isdir():
                     continue
                 if not member.isfile():
-                    raise ValueError("Archive links and special files are not supported")
+                    # Phone archives hold links (data/user/0 -> data/data) and pipes. They carry no content of
+                    # their own, and creating a link could lead outside the case, so record them and go on.
+                    kind = "symbolic link" if member.issym() else "hard link" if member.islnk() else "special file"
+                    skipped.append({"entry": member.name, "type": kind,
+                                    **({"target": member.linkname} if member.linkname else {})})
+                    continue
                 total += member.size
                 count += 1
                 if total > max_bytes or count > max_files:
@@ -166,10 +174,31 @@ def unpack(source, target, max_bytes, max_files=100000):
                 path.parent.mkdir(parents=True, exist_ok=True)
                 with archive.extractfile(member) as reader, path.open("xb") as writer:
                     shutil.copyfileobj(reader, writer)
-    if renamed:
-        # Kept beside (not inside) the extracted evidence so tools never see it as device data.
-        (target.parent / RENAMED_ENTRIES).write_text(json.dumps(renamed, indent=2, ensure_ascii=False), encoding="utf-8")
+    # Kept beside (not inside) the extracted evidence so tools never see them as device data.
+    for name, entries in ((RENAMED_ENTRIES, renamed), (SKIPPED_ENTRIES, skipped)):
+        if entries:
+            (target.parent / name).write_text(json.dumps(entries, indent=2, ensure_ascii=False), encoding="utf-8")
     return target
+
+
+def unpack_warnings(work):
+    """What unpacking an archive changed or left out, as sentences for the case."""
+    def entries(name):
+        path = work / name
+        return json.loads(path.read_text(encoding="utf-8")) if path.is_file() else []
+
+    warnings, renamed, skipped = [], entries(RENAMED_ENTRIES), entries(SKIPPED_ENTRIES)
+    if renamed:
+        one = len(renamed) == 1
+        warnings.append(f"{len(renamed)} archive entr{'y' if one else 'ies'} had characters Windows cannot store and "
+                        f"{'was' if one else 'were'} renamed (e.g. {renamed[0]['original']} -> "
+                        f"{renamed[0]['stored_as']}); the full list is in working/{RENAMED_ENTRIES}")
+    if skipped:
+        kinds = collections.Counter(item["type"] for item in skipped)
+        listed = ", ".join(f"{count:,} {kind}{'s' if count != 1 else ''}" for kind, count in kinds.most_common())
+        warnings.append(f"Archive entries without content of their own were not unpacked: {listed} "
+                        f"(e.g. {skipped[0]['entry']}); the full list is in working/{SKIPPED_ENTRIES}")
+    return warnings
 
 
 def stage(evidence, output, manifest, kind, max_bytes):
