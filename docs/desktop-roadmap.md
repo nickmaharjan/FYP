@@ -78,6 +78,8 @@ Gate status: (1) create/resume/review: done. (2) discover and install supported 
   - Phone archives that contain links are unpacked; the links are listed, not created.
   - Pictures can be previewed in the findings list.
   - The same message, call or web visit reported by several tools is shown once, with every source; many more time columns reach the timeline.
+  - Evidence is hashed and copied several files at a time (about six times faster on small files), each tool's CPU time and peak memory are recorded, and the interactive report stays small enough to open. See [evaluation](evaluation.md).
+  - A [usability test plan](usability-test.md) is ready; no session has been run.
 - Still open: clean-machine install test; newer public Android images; performance and usability tests.
 
 ## Proposed work split to reach 50% by September 20, 2027

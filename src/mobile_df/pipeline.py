@@ -147,6 +147,10 @@ def analyze(evidence, output, case_id="case-001", yara_rules=None, timeout=300, 
                     run.update(status="failed", reason=f"{type(exc).__name__}: {exc}")
                 run["steps"] = ctx.steps[before:]
                 run["duration_seconds"] = round(time.monotonic() - tick, 3)
+                for name, combine in (("cpu_seconds", sum), ("peak_memory_mb", max)):
+                    values = [step[name] for step in run["steps"] if name in step]
+                    if values:
+                        run[name] = round(combine(values), 2)
                 for step in run["steps"]:
                     # A probe is an attempt whose failure is expected, such as looking for the right partition.
                     if step["status"] != "success" and run["status"] != "failed" and not step.get("probe"):

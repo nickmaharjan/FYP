@@ -6,6 +6,7 @@ import time
 
 from pathlib import Path
 from .core import utc_now, sha256
+from .resources import Meter
 
 
 def stop_process(process):
@@ -43,6 +44,8 @@ def execute(name, command, output, timeout, cancel=None, env=None):
                                        shell=False, cwd=output, env=environment,
                                        start_new_session=os.name != "nt",
                                        creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0)
+            # Docker tools run inside Docker's own virtual machine, so only their small client could be measured.
+            meter = Meter(process) if Path(command[0]).stem.lower() != "docker" else None
             while process.poll() is None:
                 if cancel and cancel.is_set():
                     record["status"] = "cancelled"
@@ -54,6 +57,8 @@ def execute(name, command, output, timeout, cancel=None, env=None):
                     break
                 time.sleep(0.1)
             record["exit_code"] = process.returncode
+            if meter:
+                record.update(meter.usage())
             record.setdefault("status", "success" if process.returncode == 0 else "failed")
     except OSError as exc:
         record.update(status="failed", error=str(exc))

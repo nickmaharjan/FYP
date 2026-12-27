@@ -59,11 +59,14 @@ class IdenticalCopiesTests(unittest.TestCase):
             for name in ("ev/a.txt", "ev/b/a.txt"):
                 (root / name).write_text("marker here")
             (root / "ev/c.txt").write_text("marker elsewhere")
+            for name in ("ev/plain1.txt", "ev/plain2.txt"):
+                (root / name).write_text("nothing here")
             rules = root / "r.yar"
             rules.write_text('rule Marker { strings: $a = "marker" condition: $a }')
             result = analyze(root / "ev", root / "case", tools=["yara"], config={}, yara_rules=rules)
-            found = {f["path"]: f["detail"].get("identical_copies") for f in result["findings"] if f["source"] == "yara"}
-            self.assertEqual(found, {"a.txt": ["b/a.txt"], "c.txt": None})
+            found = [(f["kind"], f["path"], f["detail"].get("copies")) for f in result["findings"] if f["source"] == "yara"]
+            self.assertEqual(sorted(found), [("identical_copies", "a.txt", ["b/a.txt"]), ("rule_match", "a.txt", None),
+                                             ("rule_match", "c.txt", None)])
 
 
 if __name__ == "__main__":
