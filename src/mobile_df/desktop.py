@@ -15,7 +15,7 @@ import webbrowser
 from datetime import datetime
 from pathlib import Path
 import tkinter as tk
-from tkinter import filedialog, messagebox, ttk
+from tkinter import filedialog, messagebox, simpledialog, ttk
 
 from .case_library import (archive_case, delete_case, export_findings_csv, facets, filter_findings, step_logs,
                            filter_timeline, list_archived, list_cases, load_case,
@@ -531,6 +531,8 @@ class DesktopApp:
         actions.pack(fill="x", pady=(0, 14))
         self._button(actions, "Back to investigations", self.show_cases).pack(side="left")
         self._button(actions, "Open full report", lambda: self._open_report(folder), primary=True).pack(side="left", padx=(8, 0))
+        printable = self._button(actions, "Printable report", lambda: self._make_printable(folder, printable))
+        printable.pack(side="left", padx=(8, 0))
         self._button(actions, "Open case folder", lambda: self._open_folder(folder)).pack(side="left", padx=(8, 0))
         self._button(actions, "Export handoff ZIP", lambda: self._export_handoff(folder, result)).pack(side="left", padx=(8, 0))
 
@@ -563,6 +565,34 @@ class DesktopApp:
         tabs.add(self._timeline_tab(tabs, result), text="TIMELINE")
         tabs.add(self._correlations_tab(tabs, result), text="CORRELATIONS")
         tabs.add(self._tool_runs_tab(tabs, result, folder), text="TOOL RUNS")
+
+    def _make_printable(self, folder, button):
+        """Make the printable report in the background, then open the PDF (or the page when there is no PDF)."""
+        from .printable import create
+        examiner = simpledialog.askstring("Printable report", "Examiner name to print on the report (optional):",
+                                          parent=self.root)
+        if examiner is None:
+            return
+        button.configure(state="disabled", text="Making report\u2026")
+
+        def finish(made, error):
+            if button.winfo_exists():
+                button.configure(state="normal", text="Printable report")
+            if error:
+                messagebox.showerror("Report not made", str(error))
+                return
+            if made["problem"]:
+                messagebox.showwarning("No PDF", made["problem"])
+            webbrowser.open(Path(made["pdf"] or made["html"]).resolve().as_uri())
+
+        def work():
+            try:
+                made, error = create(folder, examiner.strip()), None
+            except (OSError, ValueError) as exc:
+                made, error = None, exc
+            self.root.after(0, lambda: finish(made, error))
+
+        threading.Thread(target=work, daemon=True).start()
 
     def _export_handoff(self, folder, result):
         from .handoff import default_filename, export_case

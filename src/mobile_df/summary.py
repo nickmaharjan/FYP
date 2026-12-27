@@ -296,7 +296,7 @@ def _sqlite_row(finding, detail):
         name = _clean(values.get("name"), 40)
         seconds = _int(values.get("duration"))
         return (f"{_CALL_TYPE.get(_int(values.get('type')), 'Call')} {'with' if _int(values.get('type')) != 2 else 'to'} "
-                f"{_clean(values.get('number'), 30)}{' (' + name + ')' if name else ''}"
+                f"{_clean(values.get('number'), 30) or 'unknown number'}{' (' + name + ')' if name else ''}"
                 f"{f', {seconds} s' if seconds else ''}")
     if table == "urls" and "url" in values:
         title = _clean(values.get("title"), 80)

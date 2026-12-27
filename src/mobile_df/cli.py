@@ -10,7 +10,7 @@ from .core import TOOL_NAMES, write_json
 
 def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
-    if argv and argv[0] not in {"analyze", "serve", "doctor", "demo", "evaluate", "--help", "-h"}:
+    if argv and argv[0] not in {"analyze", "serve", "doctor", "demo", "evaluate", "report", "--help", "-h"}:
         argv.insert(0, "analyze")
     parser = argparse.ArgumentParser(description="Local Android forensic orchestration")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -43,6 +43,11 @@ def main(argv=None):
     evaluate_parser.add_argument("case", type=Path, help="Case directory or results.json")
     evaluate_parser.add_argument("--expected", type=Path, required=True, help="Expected findings JSON, e.g. fixture/expected.json")
     evaluate_parser.add_argument("--output", type=Path, help="Write the evaluation JSON to this new file")
+    report_parser = commands.add_parser("report", help="Make a printable report (HTML and PDF) for a finished case")
+    report_parser.add_argument("case", type=Path, help="Case directory")
+    report_parser.add_argument("--examiner", default="", help="Name to print on the report")
+    report_parser.add_argument("--per-category", type=int, default=25, help="Findings printed per category")
+    report_parser.add_argument("--no-pdf", action="store_true", help="Only write the HTML page")
     args = parser.parse_args(argv)
     try:
         if args.command == "doctor":
@@ -57,6 +62,11 @@ def main(argv=None):
                 write_json(args.output, evaluation)
             print(json.dumps(evaluation, indent=2))
             return 0 if evaluation["verdict"] == "pass" else 1
+        if args.command == "report":
+            from .printable import create
+            made = create(args.case, args.examiner, args.per_category, not args.no_pdf)
+            print(json.dumps(made, indent=2))
+            return 1 if made["problem"] else 0
         if args.command == "serve":
             from .server import serve
             serve(args.data_dir, args.config, args.port)
