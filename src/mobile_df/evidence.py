@@ -1,5 +1,6 @@
 """Create verified working copies; never pass the original evidence to tools."""
 import collections
+import concurrent.futures
 import json
 import os
 import re
@@ -12,6 +13,8 @@ import zlib
 from pathlib import Path, PurePosixPath
 
 from .core import sha256
+
+PARALLEL_FILES = 8
 
 
 def is_link(path):
@@ -34,12 +37,27 @@ def files_under(root):
     return sorted(files)
 
 
+def in_parallel(work, items):
+    """[work(item)] in order. A phone has tens of thousands of small files, and opening each one takes longer than
+    reading it, so several are handled at once; the first error is raised as usual."""
+    items = list(items)
+    if len(items) < 2:
+        return [work(item) for item in items]
+    with concurrent.futures.ThreadPoolExecutor(max_workers=PARALLEL_FILES) as pool:
+        return list(pool.map(work, items))
+
+
 def inventory(root, files=None):
     """Hash every evidence file. ``files`` lists all segments of a split image (default: just ``root``)."""
     base = root if root.is_dir() else root.parent
     paths = files_under(root) if files is None else [Path(f) for f in files]
-    return [{"path": path.relative_to(base).as_posix(), "size": path.stat().st_size,
-             "mtime_ns": path.stat().st_mtime_ns, "sha256": sha256(path)} for path in paths]
+
+    def describe(path):
+        info = path.stat()
+        return {"path": path.relative_to(base).as_posix(), "size": info.st_size,
+                "mtime_ns": info.st_mtime_ns, "sha256": sha256(path)}
+
+    return in_parallel(describe, paths)
 
 
 def _ewf_suffixes():
@@ -207,10 +225,9 @@ def stage(evidence, output, manifest, kind, max_bytes):
     target = work / ("evidence" if evidence.is_dir() else evidence.name)
     if evidence.is_dir():
         target.mkdir()
-        for item in manifest:
-            destination = target / item["path"]
-            destination.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(evidence / item["path"], destination)
+        for folder in sorted({(target / item["path"]).parent for item in manifest}):
+            folder.mkdir(parents=True, exist_ok=True)
+        in_parallel(lambda item: shutil.copy2(evidence / item["path"], target / item["path"]), manifest)
         copied = None
     else:
         # A split image is copied segment by segment, keeping the names tools use to find the rest.

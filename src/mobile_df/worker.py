@@ -2,6 +2,7 @@
 import argparse
 import base64
 import collections
+import hashlib
 import json
 import sqlite3
 import sys
@@ -126,11 +127,23 @@ def yara_scan(root, rules):
     compiled = yara.compile(filepath=str(rules))
     errors = 0
     base = root if root.is_dir() else root.parent
-    for path, copies in with_copies(files_under(root)):
+    scanned, copies = {}, {}            # content -> path scanned; path that matched a rule -> its copies
+    for path in files_under(root):
         relative = path.relative_to(base).as_posix()
-        also_at = {"identical_copies": [copy.relative_to(base).as_posix() for copy in copies]} if copies else {}
         try:
-            for match in compiled.match(str(path), timeout=30):
+            # Opening files is the slow part, so read a normal file once and use it for both hash and scan.
+            small = path.stat().st_size <= 64 * 1024 * 1024
+            data = path.read_bytes() if small else None
+            content = hashlib.sha256(data).hexdigest() if small else sha256(path)
+            if content in scanned:
+                if scanned[content] in copies and data != b"":
+                    copies[scanned[content]].append(relative)
+                continue
+            matched = compiled.match(data=data, timeout=30) if small else compiled.match(str(path), timeout=30)
+            scanned[content] = relative
+            if matched:
+                copies[relative] = []
+            for match in matched:
                 matches = []
                 for string in match.strings:
                     for instance in string.instances[:20]:
@@ -138,11 +151,14 @@ def yara_scan(root, rules):
                                         "length": instance.matched_length})
                 emit(artifact("yara", "rule_match", relative,
                               {"rule": match.rule, "namespace": match.namespace, "tags": match.tags,
-                               "metadata": match.meta, "matches": matches, **also_at}, severity="warning",
+                               "metadata": match.meta, "matches": matches}, severity="warning",
                               provenance={"rule": match.rule}))
-        except yara.Error as exc:
+        except (yara.Error, OSError) as exc:
             errors += 1
             emit(artifact("yara", "analysis_error", relative, {"error": str(exc)}, severity="warning"))
+    for relative, places in copies.items():
+        if places:
+            emit(artifact("yara", "identical_copies", relative, {"copies": places}))
     return 1 if errors else 0
 
 

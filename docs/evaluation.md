@@ -261,3 +261,30 @@ A new clone of the project in an empty folder on the development computer (Windo
 | Download links of the three tool packs | Answer with the expected file sizes |
 
 The tool packs were copied from the existing `.tools` folder and pip could use its cache, so a first download takes longer. This is not a clean computer: Python, Git, Docker and Visual Studio were already installed. The test on a separate clean computer is still open.
+
+## Speed, memory and report size (27 December 2026)
+
+Generated phone data (`python -m mobile_df.scale --apps 300`): 12,750 files, 139 MB, 600 databases with 360,000 rows, app data present twice. One run each on the Windows 11 development laptop, before and after reading several files at once:
+
+| Stage | Before | After |
+|---|---|---|
+| Hash the evidence | 114.7 s | 12.9 s |
+| Copy and verify the working copy | 98.5 s | 18.8 s |
+| Tools (SQLite, YARA, ExifTool, ALEAPP) | 58.4 s | 53.5 s |
+| Hash the evidence again and save | 16.1 s | 12.8 s |
+| **Whole case** | **283.5 s** | **93.4 s** |
+
+Hashing and copying alone, on newly generated sets of 3,400 files: 41.5 s and 41.9 s before, 7.2 s and 7.3 s after. Files Windows has not seen before are slow to open, which is why handling several at once helps this much; a slow external disk may gain less.
+
+| Tool (after) | Time | CPU time | Peak memory |
+|---|---|---|---|
+| SQLite | 13.5 s | 9.4 s | 41 MB |
+| YARA | 5.2 s | 4.9 s | 53 MB |
+| ExifTool | 2.7 s | 2.6 s | 26 MB |
+| ALEAPP | 32.1 s | 28.6 s | 217 MB |
+
+- Reading identical databases once: SQLite took 4.7 s and 4.9 s instead of 7.0 s and 7.1 s on 150 apps. YARA took 2.7 s against 2.3 s before copies were tracked, because these files are small.
+- The memory of the app itself and of Plaso, which runs inside Docker, is not included.
+- The interactive report of the public Android 11 case (194,597 findings) went from 230 MB to 17.8 MB. It opens in Microsoft Edge and says which groups are shortened.
+
+These are synthetic files of even size. A real phone still has to be measured.
