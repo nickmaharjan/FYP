@@ -30,6 +30,10 @@ def main(argv=None):
     analyze_parser.add_argument("--max-extract-gb", type=float, default=20)
     analyze_parser.add_argument("--image-offset", type=int, default=0,
                                 help="Partition start sector; 0 finds the largest readable partition")
+    analyze_parser.add_argument("--plaso-from", help="First day of the Plaso timeline, e.g. 2026-07-01 (UTC)")
+    analyze_parser.add_argument("--plaso-to", help="Last day of the Plaso timeline (UTC)")
+    analyze_parser.add_argument("--plaso-parsers", choices=["auto", "all"], default="auto",
+                                help="auto uses Plaso's Android parsers on phone extractions")
     serve_parser = commands.add_parser("serve", help="Start local dashboard")
     serve_parser.add_argument("--port", type=int, default=8765)
     serve_parser.add_argument("--data-dir", type=Path, default=Path("data/cases"))

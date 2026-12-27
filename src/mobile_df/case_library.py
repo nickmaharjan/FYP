@@ -105,7 +105,7 @@ def case_summary(folder):
 
 
 RERUN_KEYS = ("evidence", "case_id", "kind", "mvt_mode", "tools", "timeout", "max_rows", "max_findings",
-              "max_extract_gb", "image_offset", "yara_rules", "iocs")
+              "max_extract_gb", "image_offset", "plaso_from", "plaso_to", "plaso_parsers", "yara_rules", "iocs")
 
 
 def rerun_options(folder):

@@ -1,5 +1,6 @@
 """Persistent desktop analysis settings (stored as local JSON, never in Git)."""
 import json
+from datetime import date
 from pathlib import Path
 
 from .core import TOOL_NAMES, write_json
@@ -9,12 +10,31 @@ DEFAULTS = {
     "timeout": 300,
     "max_rows": 1000,
     "image_offset": 0,
+    # Whole UTC days (YYYY-MM-DD) for the Plaso timeline; empty means no limit on that side.
+    "plaso_from": "",
+    "plaso_to": "",
+    # "auto" uses Plaso's Android parsers on phone extractions; "all" always tries every parser.
+    "plaso_parsers": "auto",
     "yara_rules": "",
     "iocs": "",
     # None means "every installed tool"; otherwise a list of tool names to pre-select.
     "default_tools": None,
 }
 LIMITS = {"timeout": (1, 86400), "max_rows": (1, 1_000_000), "image_offset": (0, 2**40)}
+
+
+def plaso_range(first, last):
+    """Clean (first, last) ISO dates for Plaso; raises ValueError for a bad date or a reversed range."""
+    days = []
+    for label, value in (("from", first), ("to", last)):
+        text = str(value or "").strip()
+        try:
+            days.append(date.fromisoformat(text).isoformat() if text else "")
+        except ValueError:
+            raise ValueError(f"Plaso {label} date must look like 2026-07-15") from None
+    if all(days) and days[0] > days[1]:
+        raise ValueError("Plaso from date must not be after the to date")
+    return tuple(days)
 
 
 def validate(values):
@@ -42,6 +62,14 @@ def validate(values):
             errors.append(f"{label} does not exist: {path}")
         else:
             clean[key] = path
+    try:
+        clean["plaso_from"], clean["plaso_to"] = plaso_range(values.get("plaso_from"), values.get("plaso_to"))
+    except ValueError as exc:
+        errors.append(str(exc))
+    if values.get("plaso_parsers", "auto") in ("auto", "all"):
+        clean["plaso_parsers"] = values.get("plaso_parsers", "auto")
+    else:
+        errors.append("Plaso parsers must be auto or all")
     tools = values.get("default_tools", DEFAULTS["default_tools"])
     if tools is not None:
         unknown = [name for name in tools if name not in TOOL_NAMES]

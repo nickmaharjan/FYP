@@ -9,7 +9,7 @@ from .core import TOOL_NAMES
 DEFAULTS = {"aleapp": ["aleapp", "aleapp.exe"], "mvt": ["mvt-android"],
             "exiftool": ["exiftool"], "sleuthkit": ["fls"],
             "plaso": ["log2timeline.py", "log2timeline"], "psort": ["psort.py", "psort"],
-            "tsk_recover": ["tsk_recover"], "docker": ["docker"]}
+            "tsk_recover": ["tsk_recover"], "mmls": ["mmls"], "docker": ["docker"]}
 
 
 def plaso_docker_image(config):

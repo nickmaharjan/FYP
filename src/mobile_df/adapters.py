@@ -9,7 +9,7 @@ import subprocess
 import sys
 import uuid
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 from .config import command_for, plaso_docker_image
@@ -32,6 +32,9 @@ class Context:
     iocs: Path | None = None
     mvt_mode: str = "auto"
     image_offset: int = 0
+    plaso_from: str = ""
+    plaso_to: str = ""
+    plaso_parsers: str = "auto"
     cancel: object = None
     steps: list = field(default_factory=list)
     segments: list = field(default_factory=list)     # every file of a split disk image, first segment first
@@ -73,17 +76,24 @@ def json_lines(path, limit):
     return values
 
 
-def fair_json_lines(path, limit):
-    """Findings from a JSON-lines file, sharing limit between categories and tables; returns (findings, note)."""
+def table_group(finding):
+    return categorize(finding), (finding["path"], str(finding["detail"].get("table", "")))
+
+
+def fair_json_lines(path, limit, group=table_group, name=lambda key: f"{Path(key[0]).name} {key[1]}".strip()):
+    """Records of a JSON-lines file, sharing limit between categories and the groups in them.
+
+    Returns ([(line number, record)], note about what was trimmed or None).
+    """
     def records():
         with path.open(encoding="utf-8-sig", errors="replace") as stream:
-            for line in stream:
+            for number, line in enumerate(stream, 1):
                 if line.strip():
                     try:
                         value = json.loads(line)
                     except ValueError:
                         continue      # a tool stopped by the time limit leaves its last line half written
-                    yield (categorize(value), (value["path"], str(value["detail"].get("table", "")))), value
+                    yield group(value), (number, value)
 
     counts = collections.Counter(key for key, _ in records())
     quotas, taken, values = plan(counts, limit), collections.Counter(), []
@@ -91,7 +101,7 @@ def fair_json_lines(path, limit):
         if taken[key] < quotas[key]:
             taken[key] += 1
             values.append(value)
-    return values, describe(counts, quotas, lambda group: f"{Path(group[0]).name} {group[1]}".strip())
+    return values, describe(counts, quotas, name)
 
 
 class SQLiteAdapter(Adapter):
@@ -120,7 +130,7 @@ class SQLiteAdapter(Adapter):
         values, note = fair_json_lines(ctx.output / step["stdout_log"], ctx.max_findings)
         if note:
             ctx.limit_notes[self.name] = note
-        return values
+        return [value for _, value in values]
 
     @staticmethod
     def summary(path):
@@ -470,6 +480,25 @@ def container_relative(value, evidence_name):
     return text.split(":", 1)[1].lstrip("/") if text.startswith(root + ":") else text.lstrip("/")
 
 
+# Plaso's own Android preset plus every SQLite plugin (browsers and chat apps); trying all parsers on each of a
+# phone's files made Plaso run past a one-hour limit on the public Android 11 image.
+PLASO_ANDROID_PARSERS = "android,text/android_logcat,sqlite"
+
+
+def looks_like_android(root):
+    """True for a phone extraction: app data at data/data, possibly inside a folder or two."""
+    return root.is_dir() and any(path.is_dir() for pattern in ("data/data", "*/data/data", "*/*/data/data")
+                                 for path in root.glob(pattern))
+
+
+def plaso_date_filter(first, last):
+    """psort filter for whole UTC days from first to last (ISO dates, either may be empty)."""
+    parts = [f"date >= datetime('{first}T00:00:00')"] if first else []
+    if last:
+        parts.append(f"date < datetime('{date.fromisoformat(last) + timedelta(days=1)}T00:00:00')")
+    return [" AND ".join(parts)] if parts else []
+
+
 class PlasoAdapter(Adapter):
     name = "plaso"
 
@@ -499,6 +528,11 @@ class PlasoAdapter(Adapter):
         storage, events = directory / "timeline.plaso", directory / "events.jsonl"
         image = None if command_for(self.name, ctx.config) and command_for("psort", ctx.config) else plaso_docker_image(ctx.config)
         names = {}
+        # Evidence files are already hashed by the app, so Plaso does not need to hash them again.
+        extract_options = ["--hashers", "none"]
+        if ctx.plaso_parsers == "auto" and looks_like_android(ctx.evidence):
+            extract_options += ["--parsers", PLASO_ANDROID_PARSERS]
+        date_filter = plaso_date_filter(ctx.plaso_from, ctx.plaso_to)
         if image:
             # Evidence is mounted read-only and the container has no network access.
             prefix = f"mobile-df-plaso-{uuid.uuid4().hex[:12]}"
@@ -507,16 +541,16 @@ class PlasoAdapter(Adapter):
             output_mount = (str(directory), CONTAINER_OUTPUT, "rw")
             source = f"{CONTAINER_EVIDENCE}/{ctx.evidence.name}"
             extract = self._docker(ctx, image, [evidence_mount, output_mount],
-                                   ["log2timeline.py", "--status_view", "none", "--unattended",
+                                   ["log2timeline.py", "--status_view", "none", "--unattended", *extract_options,
                                     "--storage-file", f"{CONTAINER_OUTPUT}/{storage.name}", source], names["extract"])
             export_command = self._docker(ctx, image, [output_mount],
                                           ["psort.py", "--status_view", "none", "-o", "json_line", "-w",
-                                           f"{CONTAINER_OUTPUT}/{events.name}", f"{CONTAINER_OUTPUT}/{storage.name}"],
+                                           f"{CONTAINER_OUTPUT}/{events.name}", f"{CONTAINER_OUTPUT}/{storage.name}", *date_filter],
                                           names["export"])
             to_path = lambda value: container_relative(value, ctx.evidence.name)
         else:
-            extract = command_for(self.name, ctx.config) + ["--storage-file", str(storage), str(ctx.evidence)]
-            export_command = command_for("psort", ctx.config) + ["-o", "json_line", "-w", str(events), str(storage)]
+            extract = command_for(self.name, ctx.config) + extract_options + ["--storage-file", str(storage), str(ctx.evidence)]
+            export_command = command_for("psort", ctx.config) + ["-o", "json_line", "-w", str(events), str(storage)] + date_filter
             to_path = lambda value: relative_source(value, ctx.evidence)
         step = ctx.run(self.name, extract)
         if names:
@@ -528,11 +562,19 @@ class PlasoAdapter(Adapter):
             self._remove_container(ctx, export, names["export"])
         if export["status"] != "success" or not events.is_file():
             return []
+        # Shared between categories and event types: file times alone used to fill the limit on a whole disk.
+        def group(row):
+            kind = str(row.get("data_type") or row.get("parser") or "")
+            return categorize({"source": self.name, "detail": {"data_type": kind}}), kind
+
+        rows, note = fair_json_lines(events, ctx.max_findings, group, str)
+        if note:
+            ctx.limit_notes[self.name] = note + ("" if date_filter else ". Set a date range for Plaso in Settings to see everything in a period")
         results = []
-        for index, row in enumerate(json_lines(events, ctx.max_findings)):
+        for number, row in rows:
             stamp, basis = timestamp_from(row)
             results.append(artifact(self.name, "timeline_event", to_path(row.get("filename", row.get("display_name", ""))),
-                                   row, stamp, basis, provenance={"output": events.relative_to(ctx.output).as_posix(), "line": index + 1}))
+                                   row, stamp, basis, provenance={"output": events.relative_to(ctx.output).as_posix(), "line": number}))
         return results
 
 

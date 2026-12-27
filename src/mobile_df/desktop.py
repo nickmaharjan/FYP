@@ -429,7 +429,8 @@ class DesktopApp:
         form.pack(fill="x", anchor="n")
         # Show 0 as "0": `value or ""` would blank it, and saving would then fail on the empty number.
         values = {key: tk.StringVar(value="" if self.settings.get(key) is None else str(self.settings.get(key)))
-                  for key in ("data_dir", "timeout", "max_rows", "image_offset", "yara_rules", "iocs")}
+                  for key in ("data_dir", "timeout", "max_rows", "image_offset", "plaso_from", "plaso_to", "plaso_parsers",
+                              "yara_rules", "iocs")}
 
         def row(label, key, hint, browse=None):
             tk.Label(form, text=label, bg=PALETTE["surface"], fg=PALETTE["muted"], font=(FONT, 8, "bold")).pack(anchor="w")
@@ -458,14 +459,25 @@ class DesktopApp:
             lambda: pick_file("iocs", "Choose indicators", [("Indicators", "*.json *.stix2")]))
         numbers = tk.Frame(form, bg=PALETTE["surface"])
         numbers.pack(fill="x")
+
+        def field(label, key, hint, choices=None):
+            cell = tk.Frame(numbers, bg=PALETTE["surface"])
+            cell.pack(side="left", padx=(0, 20))
+            tk.Label(cell, text=label, bg=PALETTE["surface"], fg=PALETTE["muted"], font=(FONT, 8, "bold")).pack(anchor="w")
+            if choices:
+                ttk.Combobox(cell, textvariable=values[key], values=choices, state="readonly", width=10,
+                             style="DF.TCombobox").pack(anchor="w", ipady=6, pady=(5, 2))
+            else:
+                self._entry(cell, values[key], width=13).pack(anchor="w", ipady=7, pady=(5, 2))
+            tk.Label(cell, text=hint, bg=PALETTE["surface"], fg=PALETTE["muted"], font=(FONT, 8)).pack(anchor="w")
+
         for label, key, hint in (("TOOL TIMEOUT (SECONDS)", "timeout", "Per tool process"),
                                  ("SQLITE ROW LIMIT", "max_rows", "Rows exported per table"),
-                                 ("IMAGE OFFSET (SECTORS)", "image_offset", "Disk images: 0 finds the partition")):
-            cell = tk.Frame(numbers, bg=PALETTE["surface"])
-            cell.pack(side="left", padx=(0, 24))
-            tk.Label(cell, text=label, bg=PALETTE["surface"], fg=PALETTE["muted"], font=(FONT, 8, "bold")).pack(anchor="w")
-            self._entry(cell, values[key], width=14).pack(anchor="w", ipady=7, pady=(5, 2))
-            tk.Label(cell, text=hint, bg=PALETTE["surface"], fg=PALETTE["muted"], font=(FONT, 8)).pack(anchor="w")
+                                 ("IMAGE OFFSET (SECTORS)", "image_offset", "0 = find it automatically"),
+                                 ("PLASO FROM", "plaso_from", "YYYY-MM-DD or empty"),
+                                 ("PLASO TO", "plaso_to", "YYYY-MM-DD or empty")):
+            field(label, key, hint)
+        field("PLASO PARSERS", "plaso_parsers", "auto = Android set", ("auto", "all"))
 
         tk.Label(form, text="DEFAULT TOOLS FOR NEW CASES", bg=PALETTE["surface"], fg=PALETTE["muted"],
                  font=(FONT, 8, "bold")).pack(anchor="w", pady=(16, 4))
@@ -496,7 +508,7 @@ class DesktopApp:
         def reset():
             if messagebox.askyesno("Reset settings", "Restore the default analysis settings?"):
                 for key, var in values.items():
-                    var.set(str(DEFAULTS[key] or ""))
+                    var.set(str(DEFAULTS[key]))
                 for var in tool_vars.values():
                     var.set(True)
 
@@ -1175,7 +1187,8 @@ class DesktopApp:
         if rerun and evidence == rerun["evidence"]:
             # Re-run: reuse the limits, rules and indicators recorded when the case first started.
             options = {key: rerun[key] for key in ("timeout", "max_rows", "max_findings", "max_extract_gb",
-                                                   "image_offset", "kind", "mvt_mode", "yara_rules", "iocs")}
+                                                   "image_offset", "kind", "mvt_mode", "plaso_from", "plaso_to",
+                                                   "plaso_parsers", "yara_rules", "iocs")}
         else:
             settings = self.settings
             missing = [label for key, label in (("yara_rules", "YARA rules"), ("iocs", "indicators file"))
@@ -1186,7 +1199,8 @@ class DesktopApp:
                 return
             options = {"timeout": settings["timeout"], "max_rows": settings["max_rows"],
                        "image_offset": settings["image_offset"], "yara_rules": settings["yara_rules"] or None,
-                       "iocs": settings["iocs"] or None}
+                       "iocs": settings["iocs"] or None, "plaso_from": settings["plaso_from"],
+                       "plaso_to": settings["plaso_to"], "plaso_parsers": settings["plaso_parsers"]}
         output = self.data_dir / uuid.uuid4().hex
         self.progress_model = ProgressModel(selected)
         self._build_progress_panel(selected)
