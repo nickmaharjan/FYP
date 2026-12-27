@@ -4,6 +4,7 @@ import csv
 import itertools
 import json
 import os
+import re
 import subprocess
 import sys
 import uuid
@@ -35,6 +36,7 @@ class Context:
     steps: list = field(default_factory=list)
     segments: list = field(default_factory=list)     # every file of a split disk image, first segment first
     segment_problem: str | None = None
+    warnings: list = field(default_factory=list)     # sentences for the case's warnings
     limit_notes: dict = field(default_factory=dict)    # tool name -> what the finding limit trimmed
 
     def run(self, name, command, env=None):
@@ -345,6 +347,25 @@ def timestamp_anomaly(entry):
     return None
 
 
+def parse_partitions(text):
+    """Partitions listed by mmls: [{start_sector, sectors, description}], without metadata and unallocated rows."""
+    found = []
+    for line in text.splitlines():
+        fields = line.split(None, 5)
+        if len(fields) == 6 and re.fullmatch(r"\d+:", fields[0]) and re.fullmatch(r"\d+(:\d+)?", fields[1]):
+            found.append({"start_sector": int(fields[2]), "sectors": int(fields[4]), "description": fields[5].strip()})
+    return found
+
+
+def mmls_command(config):
+    """mmls from the configuration, or the copy that ships beside fls."""
+    configured, fls = command_for("mmls", config), command_for("sleuthkit", config)
+    if configured or not fls:
+        return configured
+    beside = Path(fls[0]).with_name("mmls" + Path(fls[0]).suffix)
+    return [str(beside)] if beside.is_file() else None
+
+
 class SleuthKitAdapter(Adapter):
     name = "sleuthkit"
 
@@ -356,14 +377,47 @@ class SleuthKitAdapter(Adapter):
         segments = ctx.segments or [ctx.evidence]
         return [str(path) for path in segments] if segments[0].suffix == ".001" else [str(ctx.evidence)]
 
+    @staticmethod
+    def find_partition(ctx, failed, images, listing):
+        """List the largest partition whose file system can be read; returns (step, partitions)."""
+        command = mmls_command(ctx.config)
+        if not command:
+            return failed, []
+        table = ctx.run("sleuthkit-partitions", command + images)
+        partitions = parse_partitions((ctx.output / table["stdout_log"]).read_text(encoding="utf-8", errors="replace"))
+        if table["status"] != "success" or not partitions:
+            table["probe"] = True          # no partition table either: the first error is the one that matters
+            return failed, []
+        for item in sorted(partitions, key=lambda item: -item["sectors"])[:8]:
+            step = listing(f"sleuthkit-sector-{item['start_sector']}", item["start_sector"])
+            if step["status"] != "failed":
+                failed["probe"] = True
+                ctx.image_offset, item["analysed"] = item["start_sector"], True
+                others = [f"sector {p['start_sector']} ({p['description']})" for p in partitions if p is not item]
+                if others:
+                    ctx.warnings.append(f"Only the partition at sector {item['start_sector']} ({item['description']}) was "
+                                        f"analysed. Also on this disk: {', '.join(others[:6])}. To analyse another one, "
+                                        "set its sector as the image offset in Settings and run the case again")
+                return step, partitions
+            step["probe"] = True
+        failed["reason"] = f"None of the {len(partitions)} partitions has a file system The Sleuth Kit can read (possibly encrypted)"
+        return failed, partitions
+
     def run(self, ctx):
         images = self.image_arguments(ctx)
-        step = ctx.run(self.name, command_for(self.name, ctx.config) + ["-r", "-m", "/", "-z", "UTC", "-o", str(ctx.image_offset)] + images)
+
+        def listing(name, offset):
+            return ctx.run(name, command_for(self.name, ctx.config) + ["-r", "-m", "/", "-z", "UTC", "-o", str(offset)] + images)
+
+        step, partitions = listing(self.name, ctx.image_offset), []
+        if step["status"] == "failed" and not ctx.image_offset and not ctx.segment_problem:
+            # No file system at sector 0: usually a whole disk, which starts with a partition table.
+            step, partitions = self.find_partition(ctx, step, images, listing)
         if step["status"] != "success" and ctx.segment_problem:
             step["reason"] = ctx.segment_problem
         with (ctx.output / step["stdout_log"]).open(encoding="utf-8", errors="replace") as stream:
             entries = parse_bodyfile(stream)
-        results = []
+        results = [artifact(self.name, "partition", f"sector {item['start_sector']}", item) for item in partitions]
         provenance = lambda entry: {"output": step["stdout_log"], "line": entry["line"]}
         for entry in entries:
             detail = {key: entry[key] for key in ("metadata_address", "mode", "size", "deleted", "times", "file_name_times") if key in entry}

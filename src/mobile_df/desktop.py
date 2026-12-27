@@ -460,7 +460,7 @@ class DesktopApp:
         numbers.pack(fill="x")
         for label, key, hint in (("TOOL TIMEOUT (SECONDS)", "timeout", "Per tool process"),
                                  ("SQLITE ROW LIMIT", "max_rows", "Rows exported per table"),
-                                 ("IMAGE OFFSET (SECTORS)", "image_offset", "Partition start for disk images")):
+                                 ("IMAGE OFFSET (SECTORS)", "image_offset", "Disk images: 0 finds the partition")):
             cell = tk.Frame(numbers, bg=PALETTE["surface"])
             cell.pack(side="left", padx=(0, 24))
             tk.Label(cell, text=label, bg=PALETTE["surface"], fg=PALETTE["muted"], font=(FONT, 8, "bold")).pack(anchor="w")

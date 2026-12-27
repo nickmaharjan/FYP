@@ -348,6 +348,9 @@ def describe(finding):
         if "ExifTool:Error" in detail or "Error" in detail:
             parts.append("could not be read: " + _clean(detail.get("ExifTool:Error") or detail.get("Error"), 80))
         text = ", ".join(parts)
+    elif kind == "partition":
+        text = (f"Partition at sector {detail.get('start_sector')}: {detail.get('description')}, "
+                f"{(detail.get('sectors') or 0):,} sectors{' (analysed)' if detail.get('analysed') else ' (not analysed)'}")
     elif source == "sleuthkit" and kind == "filesystem_entry":
         directory = str(detail.get("mode", "")).startswith("d")
         size = "" if directory else ", {:,} bytes".format(detail.get("size") or 0)

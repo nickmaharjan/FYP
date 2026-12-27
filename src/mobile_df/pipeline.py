@@ -140,13 +140,17 @@ def analyze(evidence, output, case_id="case-001", yara_rules=None, timeout=300, 
                 run["steps"] = ctx.steps[before:]
                 run["duration_seconds"] = round(time.monotonic() - tick, 3)
                 for step in run["steps"]:
-                    if step["status"] != "success" and run["status"] != "failed":
+                    # A probe is an attempt whose failure is expected, such as looking for the right partition.
+                    if step["status"] != "success" and run["status"] != "failed" and not step.get("probe"):
                         run.update(status=step["status"],
                                    reason=step.get("reason") or "Tool did not complete successfully; inspect logs")
                         if adapter.name in ctx.limit_notes:
                             run["reason"] += ". " + ctx.limit_notes[adapter.name]
                 notify(f"{adapter.name}: {run['status']} ({run['findings_count']} findings)")
             write_status()
+        result["warnings"] += ctx.warnings
+        if ctx.image_offset != image_offset:
+            result["parameters"]["image_offset_found"] = ctx.image_offset
         notify("Verifying original evidence after analysis")
         after = inventory(evidence, segments if evidence.is_file() else None)
         result["integrity"] = {"status": "verified" if after == result["inventory"] else "changed",

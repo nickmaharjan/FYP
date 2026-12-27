@@ -245,7 +245,10 @@ def detect_kind(path, requested="auto"):
         return "directory"
     if path.suffix.lower() == ".ab":
         return "backup"
-    if _probe(zipfile.is_zipfile, path) or _probe(tarfile.is_tarfile, path):
+    with path.open("rb") as stream:
+        starts_empty = not any(stream.read(512))
+    # A wiped disk image starts with zeros, which tarfile accepts as an archive with nothing in it.
+    if _probe(zipfile.is_zipfile, path) or (not starts_empty and _probe(tarfile.is_tarfile, path)):
         return "archive"
     name = path.name.lower()
     if name.endswith(ARCHIVE_SUFFIXES):

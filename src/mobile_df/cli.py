@@ -28,7 +28,8 @@ def main(argv=None):
     analyze_parser.add_argument("--max-rows", type=int, default=1000)
     analyze_parser.add_argument("--max-findings", type=int, default=50000)
     analyze_parser.add_argument("--max-extract-gb", type=float, default=20)
-    analyze_parser.add_argument("--image-offset", type=int, default=0)
+    analyze_parser.add_argument("--image-offset", type=int, default=0,
+                                help="Partition start sector; 0 finds the largest readable partition")
     serve_parser = commands.add_parser("serve", help="Start local dashboard")
     serve_parser.add_argument("--port", type=int, default=8765)
     serve_parser.add_argument("--data-dir", type=Path, default=Path("data/cases"))
