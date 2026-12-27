@@ -77,6 +77,10 @@ class DesktopApp:
         style.configure("DF.TCombobox", fieldbackground=PALETTE["surface"],
                         background=PALETTE["surface"], foreground=PALETTE["ink"],
                         borderwidth=0, arrowsize=12)
+        # A read-only box ignores the plain field colour, which left light text on a light background.
+        style.map("DF.TCombobox", fieldbackground=[("readonly", PALETTE["surface_alt"])],
+                  foreground=[("readonly", PALETTE["ink"])], selectbackground=[("readonly", PALETTE["surface_alt"])],
+                  selectforeground=[("readonly", PALETTE["ink"])])
         style.configure("DF.Horizontal.TProgressbar", troughcolor=PALETTE["surface"], background=PALETTE["accent"],
                         bordercolor=PALETTE["surface"], lightcolor=PALETTE["accent"], darkcolor=PALETTE["accent"],
                         thickness=8)
@@ -458,11 +462,12 @@ class DesktopApp:
             lambda: pick_file("yara_rules", "Choose YARA rules", [("YARA rules", "*.yar *.yara")]))
         row("INDICATORS FILE (STIX2 / JSON)", "iocs", "Optional indicators of compromise passed to MVT.",
             lambda: pick_file("iocs", "Choose indicators", [("Indicators", "*.json *.stix2")]))
-        numbers = tk.Frame(form, bg=PALETTE["surface"])
+        numbers, plaso = tk.Frame(form, bg=PALETTE["surface"]), tk.Frame(form, bg=PALETTE["surface"])
         numbers.pack(fill="x")
+        plaso.pack(fill="x", pady=(12, 0))
 
-        def field(label, key, hint, choices=None):
-            cell = tk.Frame(numbers, bg=PALETTE["surface"])
+        def field(parent, label, key, hint, choices=None):
+            cell = tk.Frame(parent, bg=PALETTE["surface"])
             cell.pack(side="left", padx=(0, 20))
             tk.Label(cell, text=label, bg=PALETTE["surface"], fg=PALETTE["muted"], font=(FONT, 8, "bold")).pack(anchor="w")
             if choices:
@@ -474,11 +479,12 @@ class DesktopApp:
 
         for label, key, hint in (("TOOL TIMEOUT (SECONDS)", "timeout", "Per tool process"),
                                  ("SQLITE ROW LIMIT", "max_rows", "Rows exported per table"),
-                                 ("IMAGE OFFSET (SECTORS)", "image_offset", "0 = find it automatically"),
-                                 ("PLASO FROM", "plaso_from", "YYYY-MM-DD or empty"),
-                                 ("PLASO TO", "plaso_to", "YYYY-MM-DD or empty")):
-            field(label, key, hint)
-        field("PLASO PARSERS", "plaso_parsers", "auto = Android set", ("auto", "all"))
+                                 ("IMAGE OFFSET (SECTORS)", "image_offset", "0 = find it automatically")):
+            field(numbers, label, key, hint)
+        for label, key, hint in (("PLASO TIMELINE FROM", "plaso_from", "YYYY-MM-DD, or empty for all"),
+                                 ("PLASO TIMELINE TO", "plaso_to", "YYYY-MM-DD, or empty for all")):
+            field(plaso, label, key, hint)
+        field(plaso, "PLASO PARSERS", "plaso_parsers", "auto = Android set on phones", ("auto", "all"))
 
         tk.Label(form, text="DEFAULT TOOLS FOR NEW CASES", bg=PALETTE["surface"], fg=PALETTE["muted"],
                  font=(FONT, 8, "bold")).pack(anchor="w", pady=(16, 4))

@@ -102,6 +102,7 @@ Accepted inputs: extraction directories, ZIP/TAR archives, raw and EnCase (E01) 
 | File / directory | Contents |
 |---|---|
 | `report.html` | Self-contained interactive report; open in a browser |
+| `printable-report.html`, `.pdf` | Short A4 report to print and sign; made on request with **Printable report** in the case, or `python -m mobile_df.cli report <case>` |
 | `results.json` | Full normalized results, tool status, parameters, metrics and correlations |
 | `timeline.csv` | UTC events with finding IDs and conversion basis |
 | `manifest.json` | Original evidence SHA-256 hashes, paths, sizes and modification times |
