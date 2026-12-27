@@ -385,8 +385,8 @@ def describe(finding):
     return text if len(text) <= MAX_TEXT else text[:MAX_TEXT - 1] + "…"
 
 
-def enrich(result):
-    """A copy of a case result with the overview and, on every finding, its category, label and text.
+def enrich(result, page=None):
+    """A copy of a case result (or of the part of it given as page) with the overview and, on every finding, its category, label and text.
 
     Used for display only (HTML report and dashboard); results.json on disk is never changed.
     """
@@ -394,6 +394,9 @@ def enrich(result):
         key = categorize(item)
         return {**item, "category": key, "category_label": LABELS[key], "text": describe(item)}
 
-    return {**result, "overview": case_overview(result), "categories": [list(c) for c in CATEGORIES],
-            "findings": [decorate(f) for f in result.get("findings") or []],
-            "timeline": [decorate(f) for f in result.get("timeline") or []]}
+    page = result if page is None else page
+    shown = {**page, "overview": case_overview(result), "categories": [list(c) for c in CATEGORIES],
+             "findings": [decorate(f) for f in page.get("findings") or []]}
+    if "timeline" in page:
+        shown["timeline"] = [decorate(f) for f in page["timeline"] or []]
+    return shown

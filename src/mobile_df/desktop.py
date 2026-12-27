@@ -910,11 +910,13 @@ class DesktopApp:
                            "failed or what it printed.", bg=PALETTE["page"], fg=PALETTE["muted"],
                  font=(FONT, 9)).pack(side="left")
         table = self._table(tab, (("tool", "TOOL", 100), ("version", "VERSION", 90), ("status", "STATUS", 120),
-                                  ("count", "FINDINGS", 80), ("duration", "SECONDS", 80), ("reason", "REASON", 480)))
+                                  ("count", "FINDINGS", 80), ("duration", "SECONDS", 75), ("cpu", "CPU SECONDS", 95),
+                                  ("memory", "PEAK MEMORY MB", 120), ("reason", "REASON", 400)))
         runs = {}
         for run in result.get("tool_runs") or []:
             iid = table.insert("", "end", values=(run.get("tool", ""), run.get("tool_version") or "", run.get("status", ""),
                                                   run.get("findings_count", 0), run.get("duration_seconds", ""),
+                                                  run.get("cpu_seconds", ""), run.get("peak_memory_mb", ""),
                                                   run.get("reason", "")))
             runs[iid] = run
 
