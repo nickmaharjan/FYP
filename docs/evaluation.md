@@ -219,3 +219,17 @@ Only 4 ALEAPP reports were trimmed in each case, mainly Netstats and usage stati
 ## Remaining evaluation
 
 Plaso has now run for real through Docker (above), but its whole-disk timeline exceeds the finding cap. MVT bugreport/AndroidQF modes need their own fixtures. One public Android 9 extraction has now been analysed (above); more Android versions, additional application schemas, larger datasets, encrypted inputs and manual-versus-automated coverage comparisons remain necessary for the proposal's final academic evaluation. Raw image recovery was verified using FAT12, not Android ext4/F2FS. No forensic accuracy or speedup claim is made beyond these tests.
+
+## Partition detection and Plaso options (27 December 2026)
+
+Run with the installed tools on Windows 11:
+
+| Check | Result |
+|---|---|
+| `dfr-07-ntfs.dd` (1 GB NIST whole-disk image), image offset left at 0 | Partition at sector 128 found automatically; 46 entries listed, 7 deleted; integrity verified. Sector 0 alone fails with "Cannot determine file system type" |
+| Plaso 20240308 in Docker on the synthetic Android extraction, all parsers | 58 events |
+| Same, Android parsers | The same 58 events |
+| Same, limited to September 2026 | 1 event (the SMS) |
+| Printable report from the public Android 10 case (101,999 findings) | 15 pages, made in 17 s |
+
+The Android parsers have not been timed on a whole phone, because the large images are no longer on this computer.

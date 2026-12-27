@@ -1,2 +1,3 @@
 yara-python==4.5.4
+pillow==12.3.0
 mvt==2026.9.7

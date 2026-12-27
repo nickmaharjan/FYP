@@ -4,11 +4,12 @@ import csv
 import itertools
 import json
 import os
+import re
 import subprocess
 import sys
 import uuid
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 from .config import command_for, plaso_docker_image
@@ -31,10 +32,14 @@ class Context:
     iocs: Path | None = None
     mvt_mode: str = "auto"
     image_offset: int = 0
+    plaso_from: str = ""
+    plaso_to: str = ""
+    plaso_parsers: str = "auto"
     cancel: object = None
     steps: list = field(default_factory=list)
     segments: list = field(default_factory=list)     # every file of a split disk image, first segment first
     segment_problem: str | None = None
+    warnings: list = field(default_factory=list)     # sentences for the case's warnings
     limit_notes: dict = field(default_factory=dict)    # tool name -> what the finding limit trimmed
 
     def run(self, name, command, env=None):
@@ -71,17 +76,24 @@ def json_lines(path, limit):
     return values
 
 
-def fair_json_lines(path, limit):
-    """Findings from a JSON-lines file, sharing limit between categories and tables; returns (findings, note)."""
+def table_group(finding):
+    return categorize(finding), (finding["path"], str(finding["detail"].get("table", "")))
+
+
+def fair_json_lines(path, limit, group=table_group, name=lambda key: f"{Path(key[0]).name} {key[1]}".strip()):
+    """Records of a JSON-lines file, sharing limit between categories and the groups in them.
+
+    Returns ([(line number, record)], note about what was trimmed or None).
+    """
     def records():
         with path.open(encoding="utf-8-sig", errors="replace") as stream:
-            for line in stream:
+            for number, line in enumerate(stream, 1):
                 if line.strip():
                     try:
                         value = json.loads(line)
                     except ValueError:
                         continue      # a tool stopped by the time limit leaves its last line half written
-                    yield (categorize(value), (value["path"], str(value["detail"].get("table", "")))), value
+                    yield group(value), (number, value)
 
     counts = collections.Counter(key for key, _ in records())
     quotas, taken, values = plan(counts, limit), collections.Counter(), []
@@ -89,7 +101,7 @@ def fair_json_lines(path, limit):
         if taken[key] < quotas[key]:
             taken[key] += 1
             values.append(value)
-    return values, describe(counts, quotas, lambda group: f"{Path(group[0]).name} {group[1]}".strip())
+    return values, describe(counts, quotas, name)
 
 
 class SQLiteAdapter(Adapter):
@@ -118,7 +130,7 @@ class SQLiteAdapter(Adapter):
         values, note = fair_json_lines(ctx.output / step["stdout_log"], ctx.max_findings)
         if note:
             ctx.limit_notes[self.name] = note
-        return values
+        return [value for _, value in values]
 
     @staticmethod
     def summary(path):
@@ -345,6 +357,25 @@ def timestamp_anomaly(entry):
     return None
 
 
+def parse_partitions(text):
+    """Partitions listed by mmls: [{start_sector, sectors, description}], without metadata and unallocated rows."""
+    found = []
+    for line in text.splitlines():
+        fields = line.split(None, 5)
+        if len(fields) == 6 and re.fullmatch(r"\d+:", fields[0]) and re.fullmatch(r"\d+(:\d+)?", fields[1]):
+            found.append({"start_sector": int(fields[2]), "sectors": int(fields[4]), "description": fields[5].strip()})
+    return found
+
+
+def mmls_command(config):
+    """mmls from the configuration, or the copy that ships beside fls."""
+    configured, fls = command_for("mmls", config), command_for("sleuthkit", config)
+    if configured or not fls:
+        return configured
+    beside = Path(fls[0]).with_name("mmls" + Path(fls[0]).suffix)
+    return [str(beside)] if beside.is_file() else None
+
+
 class SleuthKitAdapter(Adapter):
     name = "sleuthkit"
 
@@ -356,14 +387,47 @@ class SleuthKitAdapter(Adapter):
         segments = ctx.segments or [ctx.evidence]
         return [str(path) for path in segments] if segments[0].suffix == ".001" else [str(ctx.evidence)]
 
+    @staticmethod
+    def find_partition(ctx, failed, images, listing):
+        """List the largest partition whose file system can be read; returns (step, partitions)."""
+        command = mmls_command(ctx.config)
+        if not command:
+            return failed, []
+        table = ctx.run("sleuthkit-partitions", command + images)
+        partitions = parse_partitions((ctx.output / table["stdout_log"]).read_text(encoding="utf-8", errors="replace"))
+        if table["status"] != "success" or not partitions:
+            table["probe"] = True          # no partition table either: the first error is the one that matters
+            return failed, []
+        for item in sorted(partitions, key=lambda item: -item["sectors"])[:8]:
+            step = listing(f"sleuthkit-sector-{item['start_sector']}", item["start_sector"])
+            if step["status"] != "failed":
+                failed["probe"] = True
+                ctx.image_offset, item["analysed"] = item["start_sector"], True
+                others = [f"sector {p['start_sector']} ({p['description']})" for p in partitions if p is not item]
+                if others:
+                    ctx.warnings.append(f"Only the partition at sector {item['start_sector']} ({item['description']}) was "
+                                        f"analysed. Also on this disk: {', '.join(others[:6])}. To analyse another one, "
+                                        "set its sector as the image offset in Settings and run the case again")
+                return step, partitions
+            step["probe"] = True
+        failed["reason"] = f"None of the {len(partitions)} partitions has a file system The Sleuth Kit can read (possibly encrypted)"
+        return failed, partitions
+
     def run(self, ctx):
         images = self.image_arguments(ctx)
-        step = ctx.run(self.name, command_for(self.name, ctx.config) + ["-r", "-m", "/", "-z", "UTC", "-o", str(ctx.image_offset)] + images)
+
+        def listing(name, offset):
+            return ctx.run(name, command_for(self.name, ctx.config) + ["-r", "-m", "/", "-z", "UTC", "-o", str(offset)] + images)
+
+        step, partitions = listing(self.name, ctx.image_offset), []
+        if step["status"] == "failed" and not ctx.image_offset and not ctx.segment_problem:
+            # No file system at sector 0: usually a whole disk, which starts with a partition table.
+            step, partitions = self.find_partition(ctx, step, images, listing)
         if step["status"] != "success" and ctx.segment_problem:
             step["reason"] = ctx.segment_problem
         with (ctx.output / step["stdout_log"]).open(encoding="utf-8", errors="replace") as stream:
             entries = parse_bodyfile(stream)
-        results = []
+        results = [artifact(self.name, "partition", f"sector {item['start_sector']}", item) for item in partitions]
         provenance = lambda entry: {"output": step["stdout_log"], "line": entry["line"]}
         for entry in entries:
             detail = {key: entry[key] for key in ("metadata_address", "mode", "size", "deleted", "times", "file_name_times") if key in entry}
@@ -416,6 +480,25 @@ def container_relative(value, evidence_name):
     return text.split(":", 1)[1].lstrip("/") if text.startswith(root + ":") else text.lstrip("/")
 
 
+# Plaso's own Android preset plus every SQLite plugin (browsers and chat apps); trying all parsers on each of a
+# phone's files made Plaso run past a one-hour limit on the public Android 11 image.
+PLASO_ANDROID_PARSERS = "android,text/android_logcat,sqlite"
+
+
+def looks_like_android(root):
+    """True for a phone extraction: app data at data/data, possibly inside a folder or two."""
+    return root.is_dir() and any(path.is_dir() for pattern in ("data/data", "*/data/data", "*/*/data/data")
+                                 for path in root.glob(pattern))
+
+
+def plaso_date_filter(first, last):
+    """psort filter for whole UTC days from first to last (ISO dates, either may be empty)."""
+    parts = [f"date >= datetime('{first}T00:00:00')"] if first else []
+    if last:
+        parts.append(f"date < datetime('{date.fromisoformat(last) + timedelta(days=1)}T00:00:00')")
+    return [" AND ".join(parts)] if parts else []
+
+
 class PlasoAdapter(Adapter):
     name = "plaso"
 
@@ -445,6 +528,11 @@ class PlasoAdapter(Adapter):
         storage, events = directory / "timeline.plaso", directory / "events.jsonl"
         image = None if command_for(self.name, ctx.config) and command_for("psort", ctx.config) else plaso_docker_image(ctx.config)
         names = {}
+        # Evidence files are already hashed by the app, so Plaso does not need to hash them again.
+        extract_options = ["--hashers", "none"]
+        if ctx.plaso_parsers == "auto" and looks_like_android(ctx.evidence):
+            extract_options += ["--parsers", PLASO_ANDROID_PARSERS]
+        date_filter = plaso_date_filter(ctx.plaso_from, ctx.plaso_to)
         if image:
             # Evidence is mounted read-only and the container has no network access.
             prefix = f"mobile-df-plaso-{uuid.uuid4().hex[:12]}"
@@ -453,16 +541,16 @@ class PlasoAdapter(Adapter):
             output_mount = (str(directory), CONTAINER_OUTPUT, "rw")
             source = f"{CONTAINER_EVIDENCE}/{ctx.evidence.name}"
             extract = self._docker(ctx, image, [evidence_mount, output_mount],
-                                   ["log2timeline.py", "--status_view", "none", "--unattended",
+                                   ["log2timeline.py", "--status_view", "none", "--unattended", *extract_options,
                                     "--storage-file", f"{CONTAINER_OUTPUT}/{storage.name}", source], names["extract"])
             export_command = self._docker(ctx, image, [output_mount],
                                           ["psort.py", "--status_view", "none", "-o", "json_line", "-w",
-                                           f"{CONTAINER_OUTPUT}/{events.name}", f"{CONTAINER_OUTPUT}/{storage.name}"],
+                                           f"{CONTAINER_OUTPUT}/{events.name}", f"{CONTAINER_OUTPUT}/{storage.name}", *date_filter],
                                           names["export"])
             to_path = lambda value: container_relative(value, ctx.evidence.name)
         else:
-            extract = command_for(self.name, ctx.config) + ["--storage-file", str(storage), str(ctx.evidence)]
-            export_command = command_for("psort", ctx.config) + ["-o", "json_line", "-w", str(events), str(storage)]
+            extract = command_for(self.name, ctx.config) + extract_options + ["--storage-file", str(storage), str(ctx.evidence)]
+            export_command = command_for("psort", ctx.config) + ["-o", "json_line", "-w", str(events), str(storage)] + date_filter
             to_path = lambda value: relative_source(value, ctx.evidence)
         step = ctx.run(self.name, extract)
         if names:
@@ -474,11 +562,19 @@ class PlasoAdapter(Adapter):
             self._remove_container(ctx, export, names["export"])
         if export["status"] != "success" or not events.is_file():
             return []
+        # Shared between categories and event types: file times alone used to fill the limit on a whole disk.
+        def group(row):
+            kind = str(row.get("data_type") or row.get("parser") or "")
+            return categorize({"source": self.name, "detail": {"data_type": kind}}), kind
+
+        rows, note = fair_json_lines(events, ctx.max_findings, group, str)
+        if note:
+            ctx.limit_notes[self.name] = note + ("" if date_filter else ". Set a date range for Plaso in Settings to see everything in a period")
         results = []
-        for index, row in enumerate(json_lines(events, ctx.max_findings)):
+        for number, row in rows:
             stamp, basis = timestamp_from(row)
             results.append(artifact(self.name, "timeline_event", to_path(row.get("filename", row.get("display_name", ""))),
-                                   row, stamp, basis, provenance={"output": events.relative_to(ctx.output).as_posix(), "line": index + 1}))
+                                   row, stamp, basis, provenance={"output": events.relative_to(ctx.output).as_posix(), "line": number}))
         return results
 
 

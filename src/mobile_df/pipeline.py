@@ -8,14 +8,15 @@ from pathlib import Path
 from .adapters import ADAPTERS, Context
 from .config import doctor, load_config
 from .core import TOOL_NAMES, artifact, correlate, sha256, utc_now, write_json
-from .evidence import RENAMED_ENTRIES, detect_kind, image_segments, inventory, is_link, stage
+from .evidence import detect_kind, image_segments, inventory, is_link, stage, unpack_warnings
 from .report import render_report
+from .settings import plaso_range
 
 
 def analyze(evidence, output, case_id="case-001", yara_rules=None, timeout=300, *,
             config=None, tools=None, iocs=None, kind="auto", mvt_mode="auto",
             max_rows=1000, max_findings=50000, max_extract_gb=20, image_offset=0,
-            progress=None, cancel=None):
+            plaso_from=None, plaso_to=None, plaso_parsers=None, progress=None, cancel=None):
     evidence = Path(evidence).absolute()
     if is_link(evidence):
         raise ValueError("Evidence root cannot be a symbolic link or reparse point")
@@ -36,6 +37,10 @@ def analyze(evidence, output, case_id="case-001", yara_rules=None, timeout=300, 
         raise ValueError("Invalid evidence kind")
     if mvt_mode not in ("auto", "backup", "bugreport", "androidqf"):
         raise ValueError("Invalid MVT mode")
+    plaso_from, plaso_to = plaso_range(plaso_from, plaso_to)
+    plaso_parsers = plaso_parsers or "auto"
+    if plaso_parsers not in ("auto", "all"):
+        raise ValueError("Plaso parsers must be auto or all")
     rules = Path(yara_rules).resolve(strict=True) if yara_rules else None
     indicators = Path(iocs).resolve(strict=True) if iocs else None
     for path in (rules, indicators):
@@ -52,7 +57,8 @@ def analyze(evidence, output, case_id="case-001", yara_rules=None, timeout=300, 
               "inventory": [], "tool_availability": doctor(config), "tool_runs": [], "findings": [],
               "correlations": [], "timeline": [], "integrity": {"status": "pending"}, "warnings": [],
               "parameters": {"selected_tools": sorted(selected), "timeout": timeout, "max_rows": max_rows,
-                             "max_findings_per_tool": max_findings, "max_extract_gb": max_extract_gb, "image_offset": image_offset},
+                             "max_findings_per_tool": max_findings, "max_extract_gb": max_extract_gb, "image_offset": image_offset,
+                             "plaso_from": plaso_from, "plaso_to": plaso_to, "plaso_parsers": plaso_parsers},
               "limitations": ["A tool match is a lead requiring investigator review, not proof of compromise.",
                               "Timeline only normalizes recognized epoch values or explicit timezones; raw values remain in findings.",
                               "Image recovery covers allocated files at the specified sector offset; encrypted filesystems are not decrypted.",
@@ -62,6 +68,7 @@ def analyze(evidence, output, case_id="case-001", yara_rules=None, timeout=300, 
     rerun = {"evidence": str(evidence), "case_id": case_id, "kind": kind, "mvt_mode": mvt_mode,
              "tools": sorted(selected), "timeout": timeout, "max_rows": max_rows, "max_findings": max_findings,
              "max_extract_gb": max_extract_gb, "image_offset": image_offset,
+             "plaso_from": plaso_from, "plaso_to": plaso_to, "plaso_parsers": plaso_parsers,
              "yara_rules": str(rules) if rules else None, "iocs": str(indicators) if indicators else None}
 
     def write_status():
@@ -87,13 +94,7 @@ def analyze(evidence, output, case_id="case-001", yara_rules=None, timeout=300, 
         write_json(output / "manifest.json", result["inventory"])
         notify("Creating and verifying working copy")
         staged = stage(evidence, output, result["inventory"], kind, int(max_extract_gb * 1024**3))
-        renamed_log = output / "working" / RENAMED_ENTRIES
-        if renamed_log.is_file():
-            renamed = json.loads(renamed_log.read_text(encoding="utf-8"))
-            result["warnings"].append(
-                f"{len(renamed)} archive entr{'y' if len(renamed) == 1 else 'ies'} had characters Windows cannot store "
-                f"and {'was' if len(renamed) == 1 else 'were'} renamed (e.g. {renamed[0]['original']} -> "
-                f"{renamed[0]['stored_as']}); the full list is in working/{RENAMED_ENTRIES}")
+        result["warnings"] += unpack_warnings(output / "working")
         for item in result["inventory"]:
             result["findings"].append(artifact("inventory", "file", item["path"], item))
         for label, path in (("yara_rules", rules), ("iocs", indicators)):
@@ -108,7 +109,7 @@ def analyze(evidence, output, case_id="case-001", yara_rules=None, timeout=300, 
                 else:
                     indicators = destination
         ctx = Context(staged, output, kind, config, timeout, max_rows, max_findings,
-                      rules, indicators, mvt_mode, image_offset, cancel)
+                      rules, indicators, mvt_mode, image_offset, plaso_from, plaso_to, plaso_parsers, cancel)
         if kind == "image":
             ctx.segments = [staged.parent / path.name for path in segments]
             ctx.segment_problem = segment_problem
@@ -146,13 +147,17 @@ def analyze(evidence, output, case_id="case-001", yara_rules=None, timeout=300, 
                 run["steps"] = ctx.steps[before:]
                 run["duration_seconds"] = round(time.monotonic() - tick, 3)
                 for step in run["steps"]:
-                    if step["status"] != "success" and run["status"] != "failed":
+                    # A probe is an attempt whose failure is expected, such as looking for the right partition.
+                    if step["status"] != "success" and run["status"] != "failed" and not step.get("probe"):
                         run.update(status=step["status"],
                                    reason=step.get("reason") or "Tool did not complete successfully; inspect logs")
                         if adapter.name in ctx.limit_notes:
                             run["reason"] += ". " + ctx.limit_notes[adapter.name]
                 notify(f"{adapter.name}: {run['status']} ({run['findings_count']} findings)")
             write_status()
+        result["warnings"] += ctx.warnings
+        if ctx.image_offset != image_offset:
+            result["parameters"]["image_offset_found"] = ctx.image_offset
         notify("Verifying original evidence after analysis")
         after = inventory(evidence, segments if evidence.is_file() else None)
         result["integrity"] = {"status": "verified" if after == result["inventory"] else "changed",

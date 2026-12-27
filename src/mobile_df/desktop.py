@@ -15,13 +15,14 @@ import webbrowser
 from datetime import datetime
 from pathlib import Path
 import tkinter as tk
-from tkinter import filedialog, messagebox, ttk
+from tkinter import filedialog, messagebox, simpledialog, ttk
 
 from .case_library import (archive_case, delete_case, export_findings_csv, facets, filter_findings, step_logs,
                            filter_timeline, list_archived, list_cases, load_case,
                            rerun_options, restore_case)
 from .config import doctor, load_config
 from .pipeline import analyze
+from .preview import locate, thumbnail
 from .progress import ProgressModel
 from .settings import DEFAULTS, load_settings, save_settings, selected_tools
 from .summary import CATEGORIES, LABELS, case_overview, categorize, describe
@@ -76,6 +77,10 @@ class DesktopApp:
         style.configure("DF.TCombobox", fieldbackground=PALETTE["surface"],
                         background=PALETTE["surface"], foreground=PALETTE["ink"],
                         borderwidth=0, arrowsize=12)
+        # A read-only box ignores the plain field colour, which left light text on a light background.
+        style.map("DF.TCombobox", fieldbackground=[("readonly", PALETTE["surface_alt"])],
+                  foreground=[("readonly", PALETTE["ink"])], selectbackground=[("readonly", PALETTE["surface_alt"])],
+                  selectforeground=[("readonly", PALETTE["ink"])])
         style.configure("DF.Horizontal.TProgressbar", troughcolor=PALETTE["surface"], background=PALETTE["accent"],
                         bordercolor=PALETTE["surface"], lightcolor=PALETTE["accent"], darkcolor=PALETTE["accent"],
                         thickness=8)
@@ -429,7 +434,8 @@ class DesktopApp:
         form.pack(fill="x", anchor="n")
         # Show 0 as "0": `value or ""` would blank it, and saving would then fail on the empty number.
         values = {key: tk.StringVar(value="" if self.settings.get(key) is None else str(self.settings.get(key)))
-                  for key in ("data_dir", "timeout", "max_rows", "image_offset", "yara_rules", "iocs")}
+                  for key in ("data_dir", "timeout", "max_rows", "image_offset", "plaso_from", "plaso_to", "plaso_parsers",
+                              "yara_rules", "iocs")}
 
         def row(label, key, hint, browse=None):
             tk.Label(form, text=label, bg=PALETTE["surface"], fg=PALETTE["muted"], font=(FONT, 8, "bold")).pack(anchor="w")
@@ -456,16 +462,29 @@ class DesktopApp:
             lambda: pick_file("yara_rules", "Choose YARA rules", [("YARA rules", "*.yar *.yara")]))
         row("INDICATORS FILE (STIX2 / JSON)", "iocs", "Optional indicators of compromise passed to MVT.",
             lambda: pick_file("iocs", "Choose indicators", [("Indicators", "*.json *.stix2")]))
-        numbers = tk.Frame(form, bg=PALETTE["surface"])
+        numbers, plaso = tk.Frame(form, bg=PALETTE["surface"]), tk.Frame(form, bg=PALETTE["surface"])
         numbers.pack(fill="x")
+        plaso.pack(fill="x", pady=(12, 0))
+
+        def field(parent, label, key, hint, choices=None):
+            cell = tk.Frame(parent, bg=PALETTE["surface"])
+            cell.pack(side="left", padx=(0, 20))
+            tk.Label(cell, text=label, bg=PALETTE["surface"], fg=PALETTE["muted"], font=(FONT, 8, "bold")).pack(anchor="w")
+            if choices:
+                ttk.Combobox(cell, textvariable=values[key], values=choices, state="readonly", width=10,
+                             style="DF.TCombobox").pack(anchor="w", ipady=6, pady=(5, 2))
+            else:
+                self._entry(cell, values[key], width=13).pack(anchor="w", ipady=7, pady=(5, 2))
+            tk.Label(cell, text=hint, bg=PALETTE["surface"], fg=PALETTE["muted"], font=(FONT, 8)).pack(anchor="w")
+
         for label, key, hint in (("TOOL TIMEOUT (SECONDS)", "timeout", "Per tool process"),
                                  ("SQLITE ROW LIMIT", "max_rows", "Rows exported per table"),
-                                 ("IMAGE OFFSET (SECTORS)", "image_offset", "Partition start for disk images")):
-            cell = tk.Frame(numbers, bg=PALETTE["surface"])
-            cell.pack(side="left", padx=(0, 24))
-            tk.Label(cell, text=label, bg=PALETTE["surface"], fg=PALETTE["muted"], font=(FONT, 8, "bold")).pack(anchor="w")
-            self._entry(cell, values[key], width=14).pack(anchor="w", ipady=7, pady=(5, 2))
-            tk.Label(cell, text=hint, bg=PALETTE["surface"], fg=PALETTE["muted"], font=(FONT, 8)).pack(anchor="w")
+                                 ("IMAGE OFFSET (SECTORS)", "image_offset", "0 = find it automatically")):
+            field(numbers, label, key, hint)
+        for label, key, hint in (("PLASO TIMELINE FROM", "plaso_from", "YYYY-MM-DD, or empty for all"),
+                                 ("PLASO TIMELINE TO", "plaso_to", "YYYY-MM-DD, or empty for all")):
+            field(plaso, label, key, hint)
+        field(plaso, "PLASO PARSERS", "plaso_parsers", "auto = Android set on phones", ("auto", "all"))
 
         tk.Label(form, text="DEFAULT TOOLS FOR NEW CASES", bg=PALETTE["surface"], fg=PALETTE["muted"],
                  font=(FONT, 8, "bold")).pack(anchor="w", pady=(16, 4))
@@ -496,7 +515,7 @@ class DesktopApp:
         def reset():
             if messagebox.askyesno("Reset settings", "Restore the default analysis settings?"):
                 for key, var in values.items():
-                    var.set(str(DEFAULTS[key] or ""))
+                    var.set(str(DEFAULTS[key]))
                 for var in tool_vars.values():
                     var.set(True)
 
@@ -531,6 +550,8 @@ class DesktopApp:
         actions.pack(fill="x", pady=(0, 14))
         self._button(actions, "Back to investigations", self.show_cases).pack(side="left")
         self._button(actions, "Open full report", lambda: self._open_report(folder), primary=True).pack(side="left", padx=(8, 0))
+        printable = self._button(actions, "Printable report", lambda: self._make_printable(folder, printable))
+        printable.pack(side="left", padx=(8, 0))
         self._button(actions, "Open case folder", lambda: self._open_folder(folder)).pack(side="left", padx=(8, 0))
         self._button(actions, "Export handoff ZIP", lambda: self._export_handoff(folder, result)).pack(side="left", padx=(8, 0))
 
@@ -551,7 +572,7 @@ class DesktopApp:
             tk.Label(cell, text=str(value), bg=PALETTE["surface"], fg=color, font=(FONT, 15, "bold")).pack(anchor="w")
         tabs = ttk.Notebook(self.content, style="DF.TNotebook")
         tabs.pack(fill="both", expand=True)
-        findings_tab, show_category = self._findings_tab(tabs, result)
+        findings_tab, show_category = self._findings_tab(tabs, result, folder)
 
         def open_category(key):
             show_category(key)
@@ -563,6 +584,34 @@ class DesktopApp:
         tabs.add(self._timeline_tab(tabs, result), text="TIMELINE")
         tabs.add(self._correlations_tab(tabs, result), text="CORRELATIONS")
         tabs.add(self._tool_runs_tab(tabs, result, folder), text="TOOL RUNS")
+
+    def _make_printable(self, folder, button):
+        """Make the printable report in the background, then open the PDF (or the page when there is no PDF)."""
+        from .printable import create
+        examiner = simpledialog.askstring("Printable report", "Examiner name to print on the report (optional):",
+                                          parent=self.root)
+        if examiner is None:
+            return
+        button.configure(state="disabled", text="Making report\u2026")
+
+        def finish(made, error):
+            if button.winfo_exists():
+                button.configure(state="normal", text="Printable report")
+            if error:
+                messagebox.showerror("Report not made", str(error))
+                return
+            if made["problem"]:
+                messagebox.showwarning("No PDF", made["problem"])
+            webbrowser.open(Path(made["pdf"] or made["html"]).resolve().as_uri())
+
+        def work():
+            try:
+                made, error = create(folder, examiner.strip()), None
+            except (OSError, ValueError) as exc:
+                made, error = None, exc
+            self.root.after(0, lambda: finish(made, error))
+
+        threading.Thread(target=work, daemon=True).start()
 
     def _export_handoff(self, folder, result):
         from .handoff import default_filename, export_case
@@ -696,7 +745,7 @@ class DesktopApp:
                  font=(FONT, 9), wraplength=1000, justify="left").pack(anchor="w")
         return outer
 
-    def _findings_tab(self, notebook, result):
+    def _findings_tab(self, notebook, result, folder):
         """Returns (tab, show_category) so the summary can open a category directly."""
         tab = tk.Frame(notebook, bg=PALETTE["page"])
         findings = result.get("findings") or []
@@ -712,9 +761,13 @@ class DesktopApp:
         self._labelled(bar, "SEARCH", self._entry(bar, query, width=26))
         count = tk.Label(bar, text="", bg=PALETTE["page"], fg=PALETTE["muted"], font=(FONT, 9))
         count.pack(side="left")
-        detail = tk.Text(tab, height=7, bg=PALETTE["surface"], fg=PALETTE["ink"], relief="flat", bd=0,
+        lower = tk.Frame(tab, bg=PALETTE["page"])
+        lower.pack(side="bottom", fill="x", pady=(8, 0))
+        # Shown only for pictures, from the case's working copy; click it for a larger view.
+        picture = tk.Label(lower, bg=PALETTE["surface"], fg=PALETTE["muted"], font=(FONT, 9), cursor="hand2")
+        detail = tk.Text(lower, height=9, bg=PALETTE["surface"], fg=PALETTE["ink"], relief="flat", bd=0,
                          font=("Consolas", 9), wrap="word", padx=12, pady=10, state="disabled")
-        detail.pack(side="bottom", fill="x", pady=(8, 0))
+        detail.pack(side="left", fill="both", expand=True)
         # Readable "what" first; tool, kind and raw values stay in the details panel below.
         table = self._table(tab, (("category", "CATEGORY", 120), ("time", "TIME (UTC)", 140),
                                   ("source", "TOOL", 75), ("what", "WHAT", 760)))
@@ -744,6 +797,13 @@ class DesktopApp:
                 detail.insert("1.0", describe(item) + "\n\nTechnical details (as recorded by the tool):\n"
                               + json.dumps(item, ensure_ascii=False, indent=2))
             detail.configure(state="disabled")
+            path = locate(folder, item) if item else None
+            picture.pack_forget()
+            picture.unbind("<Button-1>")
+            if path:
+                self._show_picture(picture, path, (230, 160))
+                picture.bind("<Button-1>", lambda _e: self._enlarge_picture(path))
+                picture.pack(side="right", padx=(8, 0), fill="y")
 
         def export():
             if not current:
@@ -766,6 +826,27 @@ class DesktopApp:
             category.set(LABELS.get(key, "") if key in present else "")
 
         return tab, show_category
+
+    def _show_picture(self, label, path, size):
+        try:
+            small = thumbnail(path, size)        # raises ValueError when Pillow is missing
+            from PIL import ImageTk
+            image = ImageTk.PhotoImage(small, master=self.root)
+        except ValueError as exc:
+            label.configure(image="", text=str(exc), padx=12)
+            return False
+        label.configure(image=image, text="", padx=0)
+        label.image = image            # Tk does not keep its own reference
+        return True
+
+    def _enlarge_picture(self, path):
+        window = tk.Toplevel(self.root, bg=PALETTE["page"])
+        window.title(path.name)
+        label = tk.Label(window, bg=PALETTE["page"], fg=PALETTE["ink"])
+        label.pack(padx=12, pady=12)
+        self._show_picture(label, path, (1000, 680))
+        tk.Label(window, text=f"Working copy: {path}", bg=PALETTE["page"], fg=PALETTE["muted"], font=(FONT, 8),
+                 wraplength=960).pack(padx=12, pady=(0, 12))
 
     def _timeline_tab(self, notebook, result):
         tab = tk.Frame(notebook, bg=PALETTE["page"])
@@ -1145,7 +1226,8 @@ class DesktopApp:
         if rerun and evidence == rerun["evidence"]:
             # Re-run: reuse the limits, rules and indicators recorded when the case first started.
             options = {key: rerun[key] for key in ("timeout", "max_rows", "max_findings", "max_extract_gb",
-                                                   "image_offset", "kind", "mvt_mode", "yara_rules", "iocs")}
+                                                   "image_offset", "kind", "mvt_mode", "plaso_from", "plaso_to",
+                                                   "plaso_parsers", "yara_rules", "iocs")}
         else:
             settings = self.settings
             missing = [label for key, label in (("yara_rules", "YARA rules"), ("iocs", "indicators file"))
@@ -1156,7 +1238,8 @@ class DesktopApp:
                 return
             options = {"timeout": settings["timeout"], "max_rows": settings["max_rows"],
                        "image_offset": settings["image_offset"], "yara_rules": settings["yara_rules"] or None,
-                       "iocs": settings["iocs"] or None}
+                       "iocs": settings["iocs"] or None, "plaso_from": settings["plaso_from"],
+                       "plaso_to": settings["plaso_to"], "plaso_parsers": settings["plaso_parsers"]}
         output = self.data_dir / uuid.uuid4().hex
         self.progress_model = ProgressModel(selected)
         self._build_progress_panel(selected)

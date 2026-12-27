@@ -85,7 +85,7 @@ class ToolLimitTests(unittest.TestCase):
             path = Path(folder) / "out.txt"
             good = {"source": "sqlite", "kind": "database_row", "path": "a.db", "detail": {"table": "t"}}
             path.write_text(json.dumps(good) + "\n" + json.dumps(good)[:40], encoding="utf-8")
-            self.assertEqual(fair_json_lines(path, 10), ([good], None))
+            self.assertEqual(fair_json_lines(path, 10), ([(1, good)], None))
 
 
 if __name__ == "__main__":

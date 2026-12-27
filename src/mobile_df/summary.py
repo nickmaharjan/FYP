@@ -296,7 +296,7 @@ def _sqlite_row(finding, detail):
         name = _clean(values.get("name"), 40)
         seconds = _int(values.get("duration"))
         return (f"{_CALL_TYPE.get(_int(values.get('type')), 'Call')} {'with' if _int(values.get('type')) != 2 else 'to'} "
-                f"{_clean(values.get('number'), 30)}{' (' + name + ')' if name else ''}"
+                f"{_clean(values.get('number'), 30) or 'unknown number'}{' (' + name + ')' if name else ''}"
                 f"{f', {seconds} s' if seconds else ''}")
     if table == "urls" and "url" in values:
         title = _clean(values.get("title"), 80)
@@ -348,6 +348,9 @@ def describe(finding):
         if "ExifTool:Error" in detail or "Error" in detail:
             parts.append("could not be read: " + _clean(detail.get("ExifTool:Error") or detail.get("Error"), 80))
         text = ", ".join(parts)
+    elif kind == "partition":
+        text = (f"Partition at sector {detail.get('start_sector')}: {detail.get('description')}, "
+                f"{(detail.get('sectors') or 0):,} sectors{' (analysed)' if detail.get('analysed') else ' (not analysed)'}")
     elif source == "sleuthkit" and kind == "filesystem_entry":
         directory = str(detail.get("mode", "")).startswith("d")
         size = "" if directory else ", {:,} bytes".format(detail.get("size") or 0)

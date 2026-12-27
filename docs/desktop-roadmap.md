@@ -70,7 +70,14 @@ Gate status: (1) create/resume/review: done. (2) discover and install supported 
 - Desktop: findings are grouped into **Messages, Calls, Contacts, Web & searches, Locations, Photos & media, Accounts, Apps & usage, Device & settings, Files & system, Leads to check, Tool problems** and **Evidence files**. A category filter and column were added to FINDINGS; clicking a box on the summary opens those findings. Categories come from what each finding already records (ALEAPP report name, SQLite database and table, ExifTool file type, Plaso data type), so nothing in `results.json` changes. Logic: `src/mobile_df/summary.py`; tests: `tests/test_summary.py`.
 - Evaluation: the complete two-segment jean image and the first real Plaso run (Docker) are recorded in [evaluation](evaluation.md#nps-2008-jean-disk-image-complete-set-22-november-2026).
 - Readable findings (24 November 2026): every finding gets one plain sentence, for example *Received SMS from +1555...: "..."*, *Missed call with +1984...*, *Visited A — https://...*, *Deleted file Users/a.txt, 1,234 bytes*. It's built from the SQLite table (SMS, calls, browser history), the most useful ALEAPP columns (markup removed, tokens and passwords never repeated), ExifTool type/date/camera/GPS, Sleuth Kit MACB flags and Plaso's own message. It appears in the desktop FINDINGS and TIMELINE tables (raw values stay in the details panel), in the CSV export (`category` and `what` columns) and in `report.html`. The HTML report and the browser dashboard now open on the same Summary, with clickable category boxes, a category filter and a readable *What* column; raw records are under *Technical details*. `results.json` is unchanged: the summary, categories and text are added only to the display copy (`enrich()` in `src/mobile_df/summary.py`). Tests: `tests/test_readable.py`.
-- Still open: merging duplicates found by two tools, date filtering for Plaso, and a printable report. The finding cap is now shared between categories for SQLite and ALEAPP.
+- December 2026:
+  - **Printable report** (case screen, or `mobile_df.cli report`): short A4 HTML and PDF with case details, hashes, a selection of findings per category, tools, limitations and sign-off.
+  - Identical files are analysed once by SQLite and YARA, and the finding cap is shared between categories for SQLite, ALEAPP and Plaso.
+  - Plaso: from/to dates in Settings, and Plaso's Android parsers on phone extractions.
+  - Whole-disk images: the partition is found automatically when the image offset is 0.
+  - Phone archives that contain links are unpacked; the links are listed, not created.
+  - Pictures can be previewed in the findings list.
+- Still open: merging the same item reported by two different tools; clean-machine install test; newer public Android images; performance and usability tests.
 
 ## Proposed work split to reach 50% by September 20, 2027
 

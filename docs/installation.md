@@ -118,7 +118,7 @@ Then start the desktop:
 | `Checksum mismatch for .tools\<tool>.zip` | The download is incomplete or not the tested release. Delete that `.zip` and run setup again. |
 | A tool shows `MISSING` in Tool readiness | Run setup again, or set its command in `tools.local.json` (see `tools.example.json`), then click **Re-check tools**. |
 | A tool run is `failed` or `partial` in a case | Open the case, go to **TOOL RUNS**, select the tool and click **View logs** to see the command, exit code and the tool's own error output. |
-| `Possible encryption detected` from The Sleuth Kit | The image (or the partition at the given offset) is encrypted or not a supported filesystem. Check the image offset in Settings. |
+| `Possible encryption detected` from The Sleuth Kit | The image (or the partition at the given offset) is encrypted or not a supported filesystem. Leave the image offset in Settings at 0 to find the partition automatically, or enter its start sector. |
 | Updating a tool | Change its `version`, `url` and `sha256` together in `tool-packs.json` after testing; Tool readiness then shows **Update** for it. |
 | Plaso shows `MISSING` with Docker configured | Start Docker Desktop, check `docker image ls` lists the image named in `plaso_docker_image`, then click **Re-check tools**. |
 
