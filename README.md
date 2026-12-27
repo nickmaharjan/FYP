@@ -30,7 +30,7 @@ The demo contains generated SMS, Chrome history, a PNG, a benign YARA marker, an
 
 Step-by-step guide with checks and troubleshooting: [docs/installation.md](docs/installation.md).
 
-Requires Python 3.10+ (tested with Python 3.12), Internet access during setup, and sufficient space for evidence working copies.
+Requires Python 3.10 to 3.13 (3.12 recommended), Internet access during setup, and sufficient space for evidence working copies.
 
 ```powershell
 .\scripts\setup.ps1

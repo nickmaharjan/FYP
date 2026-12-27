@@ -15,17 +15,34 @@ if ($PackDir) {
     $PackDir = (Resolve-Path -LiteralPath $PackDir).Path
 }
 if ($Offline -and $SavePacks) { throw '-SavePacks needs Internet access to download Python wheels; run it without -Offline.' }
+# YARA has ready-made Windows packages for these versions only. With a newer Python, pip compiles it, which needs
+# Visual Studio's C++ tools and fails on most computers, so choose a supported version or say what to install.
+$supported = '3.12', '3.13', '3.11', '3.10'
+function Find-Python {
+    # Windows PowerShell drops double quotes inside arguments, so this Python code uses none.
+    $show = "import sys; print(str(sys.version_info[0]) + '.' + str(sys.version_info[1]) + '|' + sys.executable)"
+    $found = @()
+    $candidates = @()
+    if (Get-Command py -ErrorAction SilentlyContinue) { foreach ($v in $supported) { $candidates += , @('py', "-$v") } ; $candidates += , @('py', '-3') }
+    if (Get-Command python -ErrorAction SilentlyContinue) { $candidates += , @('python') }
+    foreach ($candidate in $candidates) {
+        # A missing version, or the Microsoft Store placeholder, prints an error and no version line.
+        $ErrorActionPreference = 'SilentlyContinue'
+        $line = & $candidate[0] @($candidate | Select-Object -Skip 1) -c $show 2>$null | Select-Object -Last 1
+        $ErrorActionPreference = 'Stop'
+        if ($line -match '^(\d+\.\d+)\|(.+)$') {
+            if ($supported -contains $Matches[1]) { return $Matches[2].Trim() }
+            $found += $Matches[1]
+        }
+    }
+    $have = if ($found) { "Found only Python $(($found | Select-Object -Unique) -join ', '), which YARA does not support yet. " } else { 'Python was not found. ' }
+    throw ($have + 'Install Python 3.12 (64-bit) from https://www.python.org/downloads/ and run setup again; it can stay beside ' +
+           'other versions. Or pass -Python with the full path to a python.exe from 3.10 to 3.13.')
+}
 $pythonPath = Join-Path $projectRoot '.venv/Scripts/python.exe'
 if (-not (Test-Path -LiteralPath $pythonPath)) {
-    if ($Python) {
-        & $Python -m venv .venv
-    } elseif (Get-Command py -ErrorAction SilentlyContinue) {
-        py -3 -m venv .venv
-    } elseif (Get-Command python -ErrorAction SilentlyContinue) {
-        python -m venv .venv
-    } else {
-        throw 'Install Python 3.10+ or pass -Python with the full path to python.exe.'
-    }
+    if (-not $Python) { $Python = Find-Python }
+    & $Python -m venv .venv
     if ($LASTEXITCODE -ne 0) { throw 'Creating the virtual environment failed.' }
 }
 $pipArgs = @('-m', 'pip', 'install', '-r', 'requirements-forensics.txt')
@@ -89,4 +106,4 @@ if ($SavePacks) {
 }
 $env:PYTHONPATH = Join-Path $projectRoot 'src'
 & $pythonPath -m mobile_df.registry
-Write-Host 'Setup complete. Run ./start.ps1 to launch the dashboard.'
+Write-Host 'Setup complete. Run .\start-desktop.ps1 to open the app, or .\start.ps1 for the browser dashboard.'
