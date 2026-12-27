@@ -1,6 +1,7 @@
 """Isolated SQLite and YARA workers. A bad database cannot stall the UI."""
 import argparse
 import base64
+import collections
 import json
 import sqlite3
 import sys
@@ -8,7 +9,7 @@ import time
 from contextlib import closing
 from pathlib import Path
 
-from .core import artifact, timestamp_from
+from .core import artifact, sha256, timestamp_from
 from .evidence import files_under
 
 
@@ -36,14 +37,47 @@ def text_or_bytes(value):
         return bytes(value)
 
 
+def with_copies(files, companions=()):
+    """[(file, [identical copies])], so identical content is analysed once.
+
+    Android shows app data under two paths (data/data and data/user/0) and rooting tools add mirrors, so
+    about half the files of a real extraction are copies. Files match only when their content, and that of
+    their companions (a database's -wal and -journal), is byte-identical; a path alone is never enough.
+    """
+    def content(path):
+        related = [path.with_name(path.name + suffix) for suffix in companions]
+        return tuple(sha256(item) if item.is_file() else None for item in (path, *related))
+
+    sizes = collections.Counter(path.stat().st_size for path in files)
+    groups, result = {}, []
+    for path in files:
+        size, copies = path.stat().st_size, []
+        if size and sizes[size] > 1:       # only files of equal size can be identical, so only those are hashed
+            try:
+                key = content(path)
+            except OSError:
+                key = path                 # unreadable here: let the tool report it
+            if key in groups:
+                groups[key].append(path)
+                continue
+            groups[key] = copies
+        result.append((path, copies))
+    return result
+
+
+def is_sqlite(path):
+    with path.open("rb") as stream:
+        return stream.read(16) == b"SQLite format 3\x00"
+
+
 def sqlite_scan(root, max_rows):
     databases, unreadable, table_errors = 0, [], 0
-    for path in files_under(root):
-        with path.open("rb") as stream:
-            if stream.read(16) != b"SQLite format 3\x00":
-                continue
+    for path, copies in with_copies([path for path in files_under(root) if is_sqlite(path)], ("-wal", "-journal")):
         relative = path.relative_to(root).as_posix()
         databases += 1
+        if copies:
+            emit(artifact("sqlite", "identical_copies", relative,
+                          {"copies": [copy.relative_to(root).as_posix() for copy in copies]}))
         try:
             # Working copies include -wal and -shm companions. Do not use immutable=1:
             # it can silently ignore uncheckpointed WAL records.
@@ -91,8 +125,10 @@ def yara_scan(root, rules):
     import yara
     compiled = yara.compile(filepath=str(rules))
     errors = 0
-    for path in files_under(root):
-        relative = path.relative_to(root if root.is_dir() else root.parent).as_posix()
+    base = root if root.is_dir() else root.parent
+    for path, copies in with_copies(files_under(root)):
+        relative = path.relative_to(base).as_posix()
+        also_at = {"identical_copies": [copy.relative_to(base).as_posix() for copy in copies]} if copies else {}
         try:
             for match in compiled.match(str(path), timeout=30):
                 matches = []
@@ -102,7 +138,7 @@ def yara_scan(root, rules):
                                         "length": instance.matched_length})
                 emit(artifact("yara", "rule_match", relative,
                               {"rule": match.rule, "namespace": match.namespace, "tags": match.tags,
-                               "metadata": match.meta, "matches": matches}, severity="warning",
+                               "metadata": match.meta, "matches": matches, **also_at}, severity="warning",
                               provenance={"rule": match.rule}))
         except yara.Error as exc:
             errors += 1

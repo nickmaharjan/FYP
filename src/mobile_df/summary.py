@@ -103,7 +103,7 @@ def categorize(finding):
                                ("contacts", ("contact",)), ("web", ("chrome", "browser", "firefox")),
                                ("apps", ("package", "app", "process", "dumpsys")))) or "device"
     if source == "sqlite":
-        if kind == "database_table":
+        if kind in ("database_table", "identical_copies"):
             return "files"
         name = PurePosixPath(finding.get("path", "")).name.lower()
         table = str(detail.get("table", "")).lower()
@@ -320,6 +320,10 @@ def describe(finding):
         text = f"Could not read {name}{' table ' + str(detail['table']) if detail.get('table') else ''}: {_clean(detail.get('error'), 120)}"
     elif kind == "analysis_warning":
         text = f"{name}: {_clean(detail.get('warning'), 140)}"
+    elif kind == "identical_copies":
+        copies = detail.get("copies") or []
+        text = (f"{path} has {len(copies)} identical cop{'y' if len(copies) == 1 else 'ies'}, analysed once: "
+                f"{_clean(', '.join(copies), 120)}")
     elif source == "aleapp":
         pairs = _pick(detail)
         text = f"{_report_name(finding).strip()}: " + (" · ".join(pairs) if pairs else "record")
