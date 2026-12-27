@@ -248,3 +248,16 @@ Saved SQLite and ALEAPP output of the two public phone images, read again withou
 Every message above was reported by both SQLite and ALEAPP. Items are matched only on equal time (to the second) and equal content.
 
 Time columns are now recognized by name (for example `Call Date`, `Message Timestamp`, `purchase_time`). On Android 11, 42,487 of 93,648 ALEAPP rows now have a time for the timeline, up from 25,051.
+
+## Install from a clean copy (27 December 2026)
+
+A new clone of the project in an empty folder on the development computer (Windows 11):
+
+| Check | Result |
+|---|---|
+| Only Python 3.14 installed | Before: pip started compiling YARA, which needs Visual Studio's C++ tools. Now setup stops and says to install Python 3.12 |
+| `scripts/setup.ps1` with Python 3.12 | Finished in 83 s; six of seven tools ready (Plaso needs its Docker setting) |
+| Synthetic demo and test suite in the new copy | Demo passed (7 pass, 2 skipped); 141 of 141 tests passed |
+| Download links of the three tool packs | Answer with the expected file sizes |
+
+The tool packs were copied from the existing `.tools` folder and pip could use its cache, so a first download takes longer. This is not a clean computer: Python, Git, Docker and Visual Studio were already installed. The test on a separate clean computer is still open.

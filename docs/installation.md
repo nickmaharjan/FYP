@@ -7,7 +7,8 @@ This guide installs Mobile DF Automation and its forensic tools on a Windows 10/
 | Item | Needed |
 |---|---|
 | Windows | 10 or 11, 64-bit |
-| Python | 3.10 or newer (3.12 tested), from python.org; tick *Add python.exe to PATH* |
+| Python | **3.12** recommended (3.10 to 3.13 work), 64-bit, from python.org; tick *Add python.exe to PATH*. Python 3.14 and newer are not supported yet, because YARA has no ready-made package for them; an older version can be installed beside it |
+| Git | From git-scm.com, to download the project |
 | Disk space | About 350 MB for tools and Python packages, plus room for case working copies (each case copies its evidence) |
 | Internet | Only for the online install, or once on another computer to build an offline kit |
 | Rights | A normal user account; administrator rights are not needed |
@@ -15,7 +16,7 @@ This guide installs Mobile DF Automation and its forensic tools on a Windows 10/
 ## 2. Get the project
 
 ```powershell
-git clone https://github.com/nickmaharjan/FYP.git Mobile-DF-Automation
+git clone -b master https://github.com/nickmaharjan/FYP.git Mobile-DF-Automation
 cd Mobile-DF-Automation
 ```
 
