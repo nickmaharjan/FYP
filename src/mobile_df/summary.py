@@ -187,7 +187,9 @@ def case_overview(result):
     stamps = sorted(str(f["timestamp"]) for f in activity)
 
     attention = []
-    if integrity != "verified":
+    if integrity == "not_checked":
+        attention.append("The case was cancelled before the evidence could be checked again.")
+    elif integrity != "verified":
         attention.append(f"Evidence integrity is {integrity}: the evidence may have changed during analysis.")
     for run in runs:
         if run.get("status") in ("failed", "timeout", "partial"):

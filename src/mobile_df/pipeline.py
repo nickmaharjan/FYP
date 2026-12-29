@@ -8,7 +8,8 @@ from pathlib import Path
 from .adapters import ADAPTERS, Context
 from .config import doctor, load_config
 from .core import TOOL_NAMES, artifact, correlate, sha256, utc_now, write_json
-from .evidence import detect_kind, image_segments, inventory, is_link, stage, unpack_warnings
+from .evidence import (Cancelled, Monitor, check_space, detect_kind, image_segments, inventory, is_link, remove_tree,
+                       space_needed, stage, unpack_warnings)
 from .items import correlations as item_correlations
 from .report import render_report
 from .settings import plaso_range
@@ -51,6 +52,7 @@ def analyze(evidence, output, case_id="case-001", yara_rules=None, timeout=300, 
     kind = detect_kind(evidence, kind)
     if (kind == "directory") != evidence.is_dir():
         raise ValueError("Evidence kind does not match the supplied path")
+    check_space(output, space_needed(evidence, kind, image_segments(evidence)[0] if kind == "image" else None))
     output.mkdir(parents=True)
     start = time.monotonic()
     result = {"schema_version": 2, "case_id": case_id, "status": "running", "evidence": str(evidence),
@@ -84,6 +86,12 @@ def analyze(evidence, output, case_id="case-001", yara_rules=None, timeout=300, 
         if progress:
             progress(message)
 
+    # Percentages go to the screen only; the audit log keeps one line per stage.
+    monitor = lambda label, total, stop=cancel: Monitor(label, total, progress, stop)
+    if progress is None and cancel is None:
+        monitor = None
+    hashing = lambda label, stop: (lambda total: monitor(label, total, stop)) if monitor else None
+
     try:
         segments, segment_problem = image_segments(evidence) if kind == "image" else ([evidence], None)
         if len(segments) > 1:
@@ -91,10 +99,11 @@ def analyze(evidence, output, case_id="case-001", yara_rules=None, timeout=300, 
         if segment_problem:
             result["warnings"].append(segment_problem)
         notify("Hashing original evidence" + (f" ({len(segments)} segments)" if len(segments) > 1 else ""))
-        result["inventory"] = inventory(evidence, segments if evidence.is_file() else None)
+        result["inventory"] = inventory(evidence, segments if evidence.is_file() else None,
+                                        hashing("Hashing original evidence", cancel))
         write_json(output / "manifest.json", result["inventory"])
         notify("Creating and verifying working copy")
-        staged = stage(evidence, output, result["inventory"], kind, int(max_extract_gb * 1024**3))
+        staged = stage(evidence, output, result["inventory"], kind, int(max_extract_gb * 1024**3), monitor)
         result["warnings"] += unpack_warnings(output / "working")
         for item in result["inventory"]:
             result["findings"].append(artifact("inventory", "file", item["path"], item))
@@ -164,7 +173,9 @@ def analyze(evidence, output, case_id="case-001", yara_rules=None, timeout=300, 
         if ctx.image_offset != image_offset:
             result["parameters"]["image_offset_found"] = ctx.image_offset
         notify("Verifying original evidence after analysis")
-        after = inventory(evidence, segments if evidence.is_file() else None)
+        # Not stopped by a cancel: a cancelled case still says whether the evidence is unchanged.
+        after = inventory(evidence, segments if evidence.is_file() else None,
+                          hashing("Verifying original evidence after analysis", None))
         result["integrity"] = {"status": "verified" if after == result["inventory"] else "changed",
                                "checked_utc": utc_now(), "method": "Full SHA-256, path, size and mtime comparison before and after analysis"}
         if after != result["inventory"]:
@@ -181,6 +192,12 @@ def analyze(evidence, output, case_id="case-001", yara_rules=None, timeout=300, 
         statuses = {run["status"] for run in result["tool_runs"]}
         result["status"] = "cancelled" if "cancelled" in statuses else "completed_with_warnings" if (
             statuses & {"failed", "timeout", "partial", "unavailable"} or result["warnings"]) else "completed"
+    except Cancelled:
+        result["status"], result["integrity"] = "cancelled", {"status": "not_checked"}
+        if (output / "working").exists():
+            remove_tree(output / "working")
+        result["warnings"].append("Cancelled before any tool ran. The incomplete working copy was removed; the original "
+                                  "evidence was only read")
     except Exception as exc:
         result["status"] = "failed"
         result["warnings"].append(f"{type(exc).__name__}: {exc}")

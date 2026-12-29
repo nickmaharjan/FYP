@@ -14,11 +14,14 @@ def utc_now():
     return datetime.now(timezone.utc).isoformat()
 
 
-def sha256(path):
+def sha256(path, tick=None):
+    """SHA-256 of a file. tick(bytes) is called as it is read and may raise to stop."""
     digest = hashlib.sha256()
     with Path(path).open("rb") as stream:
         for block in iter(lambda: stream.read(1024 * 1024), b""):
             digest.update(block)
+            if tick:
+                tick(len(block))
     return digest.hexdigest()
 
 

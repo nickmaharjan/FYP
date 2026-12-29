@@ -7,7 +7,9 @@ import re
 import string
 import shutil
 import stat
+import sys
 import tarfile
+import threading
 import zipfile
 import zlib
 from pathlib import Path, PurePosixPath
@@ -15,6 +17,93 @@ from pathlib import Path, PurePosixPath
 from .core import sha256
 
 PARALLEL_FILES = 8
+GB = 1024 ** 3
+
+
+class Cancelled(Exception):
+    """The investigator cancelled while evidence was being hashed, copied or unpacked."""
+
+
+class Monitor:
+    """Counts bytes handled by several threads, reports each new percent, and stops the work on cancel."""
+
+    def __init__(self, label, total, progress=None, cancel=None):
+        self.label, self.total, self.progress, self.cancel = label, total, progress, cancel
+        self.done, self.shown, self.lock = 0, 0, threading.Lock()
+
+    def __call__(self, count):
+        if self.cancel is not None and self.cancel.is_set():
+            raise Cancelled()
+        with self.lock:
+            self.done += count
+            if not self.total and not self.shown:
+                self.shown = 100        # size unknown: say once what is happening
+                if self.progress:
+                    self.progress(self.label)
+            percent = min(100, self.done * 100 // self.total) if self.total else 0
+            if percent <= self.shown:
+                return
+            self.shown = percent
+            if self.progress:
+                self.progress(f"{self.label}: {percent}% of {self.total / GB:.1f} GB" if self.total >= GB / 10
+                              else f"{self.label}: {percent}%")
+
+
+def copy_file(source, destination, tick=None):
+    """copy2 that reports progress; a large file, such as a disk image, is copied in blocks so it can be cancelled."""
+    size = source.stat().st_size
+    if not tick or size < 64 * 1024 * 1024:
+        shutil.copy2(source, destination)
+        if tick:
+            tick(size)
+        return
+    with source.open("rb") as reader, destination.open("wb") as writer:
+        for block in iter(lambda: reader.read(4 * 1024 * 1024), b""):
+            writer.write(block)
+            tick(len(block))
+    shutil.copystat(source, destination)
+
+
+def remove_tree(folder):
+    """Delete a folder the app made. Working copies can keep the evidence's read-only attribute on Windows."""
+    def clear_readonly(function, path, _error):
+        os.chmod(path, stat.S_IWRITE)
+        function(path)
+
+    shutil.rmtree(folder, **{"onexc" if sys.version_info >= (3, 12) else "onerror": clear_readonly})
+
+
+def space_needed(evidence, kind, files=None):
+    """The least disk space a case needs: the working copy plus, for an archive, its unpacked files."""
+    if evidence.is_dir():
+        size = 0
+        for current, _, names in os.walk(evidence):
+            for name in names:
+                try:
+                    size += os.lstat(os.path.join(current, name)).st_size
+                except OSError:
+                    pass
+        return size
+    size = sum(Path(path).stat().st_size for path in files or [evidence])
+    if kind != "archive":
+        return size
+    try:
+        with zipfile.ZipFile(evidence) as archive:
+            return size + sum(member.file_size for member in archive.infolist())
+    except (zipfile.BadZipFile, OSError):
+        return size * 2             # a TAR unpacks to at least its own size
+
+
+def check_space(output, needed):
+    """Raise ValueError when the drive that will hold the case cannot fit it."""
+    folder = output
+    while not folder.exists() and folder != folder.parent:
+        folder = folder.parent
+    free, wanted = shutil.disk_usage(folder).free, needed + max(200 * 1024 * 1024, needed // 10)
+    if free < wanted:
+        raise ValueError(f"Not enough free space for this case on {folder.anchor or folder}: it needs at least "
+                         f"{wanted / GB:.1f} GB and {free / GB:.1f} GB is free. Free some space, or choose a case data "
+                         "folder on another drive in Settings.")
 
 
 def is_link(path):
@@ -43,19 +132,32 @@ def in_parallel(work, items):
     items = list(items)
     if len(items) < 2:
         return [work(item) for item in items]
+    stopped = threading.Event()
+
+    def guarded(item):
+        # After an error or a cancel, skip the thousands of files still waiting; map() then raises that error.
+        if stopped.is_set():
+            return None
+        try:
+            return work(item)
+        except BaseException:
+            stopped.set()
+            raise
+
     with concurrent.futures.ThreadPoolExecutor(max_workers=PARALLEL_FILES) as pool:
-        return list(pool.map(work, items))
+        return list(pool.map(guarded, items))
 
 
-def inventory(root, files=None):
-    """Hash every evidence file. ``files`` lists all segments of a split image (default: just ``root``)."""
+def inventory(root, files=None, monitor=None):
+    """Hash every evidence file. monitor(total bytes) gives a Monitor. ``files`` lists all segments of a split image (default: just ``root``)."""
     base = root if root.is_dir() else root.parent
     paths = files_under(root) if files is None else [Path(f) for f in files]
+    tick = monitor(sum(path.stat().st_size for path in paths)) if monitor else None
 
     def describe(path):
         info = path.stat()
         return {"path": path.relative_to(base).as_posix(), "size": info.st_size,
-                "mtime_ns": info.st_mtime_ns, "sha256": sha256(path)}
+                "mtime_ns": info.st_mtime_ns, "sha256": sha256(path, tick)}
 
     return in_parallel(describe, paths)
 
@@ -153,8 +255,16 @@ RENAMED_ENTRIES = "renamed-entries.json"
 SKIPPED_ENTRIES = "skipped-entries.json"
 
 
-def unpack(source, target, max_bytes, max_files=100000):
+def unpack(source, target, max_bytes, max_files=100000, tick=None):
     target.mkdir()
+
+    def save(reader, path):
+        with reader, path.open("xb") as writer:
+            for block in iter(lambda: reader.read(1024 * 1024), b""):
+                writer.write(block)
+                if tick:
+                    tick(len(block))
+
     total, count, seen, renamed, skipped = 0, 0, set(), [], []
     if zipfile.is_zipfile(source):
         with zipfile.ZipFile(source) as archive:
@@ -170,8 +280,7 @@ def unpack(source, target, max_bytes, max_files=100000):
                     raise ValueError("Archive exceeds configured extraction limit")
                 path = archive_target(member.filename, target, seen, renamed)
                 path.parent.mkdir(parents=True, exist_ok=True)
-                with archive.open(member) as reader, path.open("xb") as writer:
-                    shutil.copyfileobj(reader, writer)
+                save(archive.open(member), path)
     else:
         with tarfile.open(source) as archive:
             for member in archive:
@@ -190,8 +299,7 @@ def unpack(source, target, max_bytes, max_files=100000):
                     raise ValueError("Archive exceeds configured extraction limit")
                 path = archive_target(member.name, target, seen, renamed)
                 path.parent.mkdir(parents=True, exist_ok=True)
-                with archive.extractfile(member) as reader, path.open("xb") as writer:
-                    shutil.copyfileobj(reader, writer)
+                save(archive.extractfile(member), path)
     # Kept beside (not inside) the extracted evidence so tools never see them as device data.
     for name, entries in ((RENAMED_ENTRIES, renamed), (SKIPPED_ENTRIES, skipped)):
         if entries:
@@ -219,7 +327,10 @@ def unpack_warnings(work):
     return warnings
 
 
-def stage(evidence, output, manifest, kind, max_bytes):
+def stage(evidence, output, manifest, kind, max_bytes, monitor=None):
+    """Make the verified working copy. monitor(label, total bytes) gives a Monitor for each part of the work."""
+    size = sum(item["size"] for item in manifest)
+    copying = monitor("Copying the evidence", size) if monitor else None
     work = output / "working"
     work.mkdir()
     target = work / ("evidence" if evidence.is_dir() else evidence.name)
@@ -227,19 +338,21 @@ def stage(evidence, output, manifest, kind, max_bytes):
         target.mkdir()
         for folder in sorted({(target / item["path"]).parent for item in manifest}):
             folder.mkdir(parents=True, exist_ok=True)
-        in_parallel(lambda item: shutil.copy2(evidence / item["path"], target / item["path"]), manifest)
+        in_parallel(lambda item: copy_file(evidence / item["path"], target / item["path"], copying), manifest)
         copied = None
     else:
         # A split image is copied segment by segment, keeping the names tools use to find the rest.
         copied = [work / item["path"] for item in manifest]
         for item, destination in zip(manifest, copied):
-            shutil.copy2(evidence.parent / item["path"], destination)
-    if [{k: item[k] for k in ("path", "size", "sha256")} for item in inventory(target, copied)] != [
+            copy_file(evidence.parent / item["path"], destination, copying)
+    if [{k: item[k] for k in ("path", "size", "sha256")} for item in inventory(
+            target, copied, (lambda total: monitor("Checking the working copy", total)) if monitor else None)] != [
         {k: item[k] for k in ("path", "size", "sha256")} for item in manifest
     ]:
         raise ValueError("Evidence changed during copy; working copy verification failed")
     if kind == "archive":
-        return unpack(target, work / "extracted", max_bytes)
+        # The unpacked size is not known in advance for every format, so this part shows no percentage.
+        return unpack(target, work / "extracted", max_bytes, tick=monitor("Unpacking the archive", 0) if monitor else None)
     return target
 
 
