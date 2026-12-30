@@ -17,6 +17,15 @@ from .pipeline import analyze
 from .summary import enrich
 
 
+def add_message(messages, message):
+    """Add a progress line; a new percentage replaces the previous one of the same stage."""
+    label, found, _ = message.partition(": ")
+    if found and "%" in message and messages and messages[-1].startswith(label + ": ") and "%" in messages[-1]:
+        messages[-1] = message
+    else:
+        messages.append(message)
+
+
 class CaseManager:
     def __init__(self, root, config):
         self.root = Path(root).resolve()
@@ -45,7 +54,7 @@ class CaseManager:
                     if key in data:
                         options[key] = int(data[key])
                 result = analyze(data["evidence"], output, case_id, config=self.config,
-                                 progress=lambda message: job["messages"].append(message), cancel=job["cancel"], **options)
+                                 progress=lambda message: add_message(job["messages"], message), cancel=job["cancel"], **options)
                 job["status"] = result["status"]
             except Exception as exc:
                 job.update(status="failed", error=str(exc))

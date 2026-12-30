@@ -1,11 +1,19 @@
 import argparse
 import json
+import re
 import sys
 from pathlib import Path
 
 from .pipeline import analyze
 from .config import doctor, load_config
 from .core import TOOL_NAMES, write_json
+
+
+def say(message):
+    """Print a progress line, but only every tenth percent of the long stages."""
+    percent = re.search(r": (\d+)%", message)
+    if not percent or int(percent.group(1)) % 10 == 0:
+        print(message, file=sys.stderr, flush=True)
 
 
 def main(argv=None):
@@ -80,7 +88,7 @@ def main(argv=None):
             fixture = create_demo(args.output / "fixture")
             output = args.output / "case"
             result = analyze(**fixture, output=output, case_id="SYNTHETIC-DEMO", config=args.config,
-                             progress=lambda message: print(message, file=sys.stderr, flush=True))
+                             progress=say)
             from .evaluation import evaluate_case
             evaluation = evaluate_case(output, args.output / "fixture" / "expected.json")
             write_json(output / "evaluation.json", evaluation)
@@ -89,7 +97,7 @@ def main(argv=None):
             options = vars(args).copy()
             options.pop("command")
             output = args.output
-            result = analyze(**options, progress=lambda message: print(message, file=sys.stderr, flush=True))
+            result = analyze(**options, progress=say)
     except (OSError, ValueError) as exc:
         parser.exit(2, f"error: {exc}\n")
     print(json.dumps({"case": result["case_id"], "status": result["status"], "report": str(output.resolve() / "report.html"),

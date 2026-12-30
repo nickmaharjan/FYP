@@ -8,6 +8,10 @@ from .adapters import ADAPTERS
 RUN_ORDER = tuple(adapter.name for adapter in ADAPTERS)
 _RUNNING = re.compile(r"^Running (\w+)$")
 _FINISHED = re.compile(r"^(\w+): (\w+) \((\d+) findings\)$")
+_PERCENT = re.compile(r"^(.+): (\d+)%")
+# Where each measured part sits: (whole stages before it, share of its stage before it, its own share).
+_PARTS = {"Hashing original evidence": (0, 0, 1), "Copying the evidence": (1, 0, 0.5),
+          "Checking the working copy": (1, 0.5, 0.5), "Verifying original evidence after analysis": (3, 0, 1)}
 DONE_STATES = {"success", "partial", "failed", "timeout", "cancelled", "skipped"}
 
 
@@ -24,6 +28,7 @@ class ProgressModel:
         self._clock = clock
         self._start = clock()
         self._units_done = 0  # hash, copy, verify, report
+        self._part = 0        # how far the current stage is, 0 to 1
 
     @property
     def total_units(self):
@@ -32,7 +37,7 @@ class ProgressModel:
     @property
     def fraction(self):
         tools_done = sum(state in DONE_STATES for state in self.states.values())
-        return 1.0 if self.finished else min(0.99, (self._units_done + tools_done) / self.total_units)
+        return 1.0 if self.finished else min(0.99, (self._units_done + self._part + tools_done) / self.total_units)
 
     @property
     def elapsed_seconds(self):
@@ -48,6 +53,13 @@ class ProgressModel:
     def update(self, message):
         """Apply one pipeline message. Unknown messages only change the stage text."""
         self.stage = message
+        percent = _PERCENT.match(message)
+        if percent and percent.group(1) in _PARTS:
+            before, start, share = _PARTS[percent.group(1)]
+            self._units_done = max(self._units_done, before)
+            self._part = start + share * int(percent.group(2)) / 100
+            return
+        self._part = 0
         if message == "Hashing original evidence":
             return
         if message == "Creating and verifying working copy":

@@ -5,11 +5,10 @@ findings and timeline events for in-app review. Nothing here modifies a case.
 """
 import csv
 import json
-import os
 import shutil
-import stat
-import sys
 from pathlib import Path
+
+from .evidence import remove_tree
 
 ARCHIVE_FOLDER = "_archive"
 SEVERITY_ORDER = {"critical": 0, "high": 1, "warning": 2, "medium": 2, "low": 3, "info": 4}
@@ -201,13 +200,7 @@ def delete_case(data_dir, folder):
         target = _case_folder(folder, data_dir)
     except ValueError:
         target = _case_folder(folder, archive_dir(data_dir))
-    def clear_readonly(function, path, _error):
-        # Verified working copies can keep the evidence's read-only attribute on Windows.
-        os.chmod(path, stat.S_IWRITE)
-        function(path)
-
-    handler = "onexc" if sys.version_info >= (3, 12) else "onerror"
-    shutil.rmtree(target, **{handler: clear_readonly})
+    remove_tree(target)
     return target
 
 
