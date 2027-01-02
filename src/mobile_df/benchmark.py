@@ -1,13 +1,16 @@
 """Repeatable controlled evaluation: run the synthetic fixtures several times and report accuracy and speed.
 
-Each repetition analyses four controlled cases built by ``mobile_df.demo``:
+Each repetition analyses seven controlled cases built by ``mobile_df.demo`` and ``mobile_df.fixtures``:
 
 * extraction - the Android-shaped folder, with every installed tool selected
 * archive    - the same folder as a ZIP export, unpacked into the case before analysis
 * backup     - an unencrypted Android backup (.ab) of the SMS app, checked by MVT
 * image      - the FAT12 disk image, with The Sleuth Kit and YARA
+* ext4       - a whole disk with an Android-style ext4 partition: Sleuth Kit, then SQLite and YARA on recovered files
+* bugreport  - an Android bug report ZIP, checked by MVT
+* androidqf  - an AndroidQF acquisition folder with a nested bug report, checked by MVT
 
-Both are scored against the fixture's ``expected.json`` (see ``mobile_df.evaluation``).
+Each is scored against its fixture's expected findings (see ``mobile_df.evaluation``).
 The output folder receives ``benchmark.json`` (all numbers) and ``benchmark.md``
 (tables ready for the evaluation chapter). Results describe these small synthetic
 fixtures on this machine only; they are not accuracy claims about real evidence.
@@ -26,6 +29,7 @@ from .config import doctor, load_config
 from .core import TOOL_NAMES, utc_now, write_json
 from .demo import create_demo
 from .evaluation import evaluate
+from .fixtures import create_android_fixtures
 from .pipeline import analyze
 
 RAN = {"success", "partial"}
@@ -62,6 +66,10 @@ def run_benchmark(output, runs=3, config=None, progress=None):
                   "tools": [t for t in ("sleuthkit", "yara") if t in available],
                   "extra": {"yara_rules": fixture["yara_rules"]}},
     }
+    for name, case in create_android_fixtures(output / "android-fixtures").items():
+        # Every tool of a fixture is needed: SQLite and YARA see an image's files only after Sleuth Kit recovers them.
+        cases[name] = {"evidence": case["evidence"], "extra": case["options"], "expected": case["expected"],
+                       "tools": case["tools"] if set(case["tools"]) <= set(available) else []}
     records = []
     for repetition in range(1, runs + 1):
         for name, case in cases.items():
@@ -73,7 +81,7 @@ def run_benchmark(output, runs=3, config=None, progress=None):
             result = analyze(case["evidence"], output / "cases" / f"{name}-{repetition}", f"BENCH-{name}-{repetition}",
                              tools=case["tools"], config=config, **case["extra"])
             wall = time.perf_counter() - started
-            evaluation = evaluate(result, expected)
+            evaluation = evaluate(result, case.get("expected", expected))
             write_json(output / "cases" / f"{name}-{repetition}" / "evaluation.json", evaluation)
             records.append({"case": name, "run": repetition, "status": result["status"], "wall_seconds": round(wall, 3),
                             "pipeline_seconds": result["duration_seconds"], "metrics": result["metrics"],

@@ -218,7 +218,34 @@ Only 4 ALEAPP reports were trimmed in each case, mainly Netstats and usage stati
 
 ## Remaining evaluation
 
-Plaso has now run for real through Docker (above), but its whole-disk timeline exceeds the finding cap. MVT bugreport/AndroidQF modes need their own fixtures. One public Android 9 extraction has now been analysed (above); more Android versions, additional application schemas, larger datasets, encrypted inputs and manual-versus-automated coverage comparisons remain necessary for the proposal's final academic evaluation. Raw image recovery was verified using FAT12, not Android ext4/F2FS. No forensic accuracy or speedup claim is made beyond these tests.
+Plaso has now run for real through Docker (above), but its whole-disk timeline exceeds the finding cap. MVT's bug report and AndroidQF modes are checked with synthetic data only. One public Android 9 extraction has now been analysed (above); more Android versions, additional application schemas, larger datasets, encrypted inputs and manual-versus-automated coverage comparisons remain necessary for the proposal's final academic evaluation. Raw image recovery was verified on FAT12, NTFS and small ext4 images; F2FS is not supported. No forensic accuracy or speedup claim is made beyond these tests.
+
+## Milestone acceptance (31 December 2026 to 2 January 2027)
+
+The November to January row of the [test plan](test-plan.md#9-schedule-aligned-with-the-roadmap), checked against its acceptance rules on the Windows 11 development laptop with Python 3.12 and all seven tools, Plaso through Docker:
+
+| Rule | Result |
+|---|---|
+| Full suite with the tools installed (E1) | 162 of 162 pass, none skipped |
+| Full suite in a clean copy with only SQLite available (E2) | 154 pass, 8 skipped because their tool is missing, none fail |
+| `python -m mobile_df.benchmark --runs 3` | Seven cases, all `pass` in all three runs with identical findings |
+| Desktop checklist, 14 steps | All pass with `scripts/desktop_checklist.py` |
+
+| Case | Check pass rate | Mean time (min-max) s | Findings | Timeline events |
+|---|---|---|---|---|
+| Extraction folder (6 tools) | 100% | 30.4 (29.1-31.3) | 84 | 70 |
+| ZIP export (6 tools) | 100% | 29.7 (29.2-30.2) | 80 | 70 |
+| Android `.ab` backup (MVT) | 100% | 1.4 (1.3-1.5) | 4 | 3 |
+| FAT12 image (Sleuth Kit, YARA) | 100% | 0.7 (0.6-0.8) | 8 | 1 |
+| ext4 whole-disk image (Sleuth Kit, SQLite, YARA) | 100% | 1.3 (1.2-1.4) | 46 | 28 |
+| Bug report ZIP (MVT) | 100% | 1.5 (1.4-1.7) | 9 | 0 |
+| AndroidQF folder (MVT) | 100% | 1.7 (1.6-1.7) | 25 | 0 |
+
+The extraction takes longer than in November because Plaso, about 18 s, is now included.
+
+- **ext4:** the fixture is written by our own code, so it was checked with Linux `e2fsck` 1.47.3, which found no problem. A second image made by `mkfs.ext4` with default features (journal, 64-bit, checksums) was analysed as well: the database was recovered with both messages and YARA found the marker. Both images are small and not encrypted.
+- **Found by the checklist:** with Docker closed, Plaso failed with only "inspect logs". It now says to start Docker Desktop. AndroidQF folders needed `--mvt-mode androidqf`, which the desktop app does not offer; they are now recognized.
+- **Limits:** the checklist was worked through by a script pressing the app's buttons, not by a person, so readability and layout were not judged. The CSV was checked for formula cells but not opened in a spreadsheet program. These are small synthetic cases, not a measure of accuracy on real phones. The offline install ran in a separate folder on this laptop; a separate clean computer (E3) is still open.
 
 ## Partition detection and Plaso options (27 December 2026)
 

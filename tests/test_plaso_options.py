@@ -67,5 +67,28 @@ class PlasoOptionTests(unittest.TestCase):
             self.assertTrue(looks_like_android(Path(folder)))
 
 
+class DockerStoppedTests(unittest.TestCase):
+    def test_reason_says_to_start_docker(self):
+        """A stand-in for docker that fails as the real one does while Docker Desktop is closed."""
+        import sys
+        import tempfile
+        from pathlib import Path
+
+        from mobile_df.pipeline import analyze
+
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / "ev").mkdir()
+            (root / "ev/a.txt").write_text("x")
+            for text, expected in (("failed to connect to the docker API at npipe:////./pipe/x; check if the daemon is running", True),
+                                   ("Unable to find image 'x' locally", False)):
+                (root / "docker.py").write_text(f"import sys\nsys.stderr.write({text!r})\nsys.exit(1)\n")
+                config = {"commands": {"docker": [sys.executable, str(root / "docker.py")]}, "plaso_docker_image": "example/plaso:1"}
+                result = analyze(root / "ev", root / f"case-{expected}", tools=["plaso"], config=config)
+                run = next(item for item in result["tool_runs"] if item["tool"] == "plaso")
+                self.assertEqual(run["status"], "failed", run)
+                self.assertEqual("Start Docker Desktop" in (run.get("reason") or ""), expected, run)
+
+
 if __name__ == "__main__":
     unittest.main()

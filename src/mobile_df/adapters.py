@@ -245,6 +245,10 @@ class MVTAdapter(Adapter):
     def mode(self, ctx):
         if ctx.mvt_mode != "auto":
             return ctx.mvt_mode
+        # AndroidQF writes acquisition.json beside the files it collected.
+        if (ctx.evidence / "acquisition.json").is_file() and any(
+                (ctx.evidence / name).is_file() for name in ("getprop.txt", "packages.json")):
+            return "androidqf"
         if ctx.evidence.suffix.lower() == ".ab" or (ctx.evidence / "apps").is_dir():
             return "backup"
         # adb bugreport names its main file bugreport-*.txt on most phones and dumpstate-*.txt on Samsung;
@@ -256,7 +260,7 @@ class MVTAdapter(Adapter):
 
     def applicable(self, ctx):
         if not self.mode(ctx):
-            return "Requires Android backup/apps directory, bugreport, or explicit --mvt-mode androidqf"
+            return "Requires an Android backup or apps directory, a bug report, or an AndroidQF acquisition"
         return None
 
     def run(self, ctx):
@@ -499,6 +503,11 @@ def plaso_date_filter(first, last):
     return [" AND ".join(parts)] if parts else []
 
 
+def docker_stopped(message):
+    """Whether docker's own error says its engine cannot be reached, in the wordings of recent versions."""
+    return bool(re.search(r"failed to connect to the docker API|cannot connect to the docker daemon|error during connect", message, re.I))
+
+
 class PlasoAdapter(Adapter):
     name = "plaso"
 
@@ -555,6 +564,8 @@ class PlasoAdapter(Adapter):
         step = ctx.run(self.name, extract)
         if names:
             self._remove_container(ctx, step, names["extract"])
+            if step["status"] == "failed" and docker_stopped((ctx.output / step["stderr_log"]).read_text(encoding="utf-8", errors="replace")):
+                step["reason"] = "Docker is not running. Start Docker Desktop, wait until it is ready, then run the case again"
         if step["status"] != "success":
             return []
         export = ctx.run("plaso-export", export_command)
