@@ -122,6 +122,7 @@ Then start the desktop:
 | `Possible encryption detected` from The Sleuth Kit | The image (or the partition at the given offset) is encrypted or not a supported filesystem. Leave the image offset in Settings at 0 to find the partition automatically, or enter its start sector. |
 | Updating a tool | Change its `version`, `url` and `sha256` together in `tool-packs.json` after testing; Tool readiness then shows **Update** for it. |
 | `Not enough free space for this case` | The app copies the evidence, and unpacks archives, before analysing. Free some space or choose a case data folder on another drive in Settings. Tools and recovered files need more on top of the amount shown. |
+| Plaso fails with `Docker is not running` | Start Docker Desktop, wait until it says it is running, then run the case again. |
 | Plaso shows `MISSING` with Docker configured | Start Docker Desktop, check `docker image ls` lists the image named in `plaso_docker_image`, then click **Re-check tools**. |
 
 ## Licences

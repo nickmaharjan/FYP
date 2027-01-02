@@ -6,6 +6,7 @@ scored without reading the report by hand. A check is only scored when the
 tools it depends on actually ran; otherwise it is reported as ``skipped`` with
 the reason, so missing tools never look like passes or failures.
 """
+import collections
 import json
 from pathlib import Path, PurePosixPath
 
@@ -54,6 +55,12 @@ def _count_sqlite_sms_rows(result):
 def _count_mvt_sms_rows(result):
     return sum(1 for f in _findings(result, "mvt", "mobile_artifact")
                if PurePosixPath(f.get("provenance", {}).get("output", "")).stem == "sms")
+
+
+def _mvt_records(result):
+    """MVT output name (its module) -> number of records in the case."""
+    return collections.Counter(PurePosixPath(f.get("provenance", {}).get("output", "")).stem
+                               for f in _findings(result, "mvt", "mobile_artifact"))
 
 
 def _yara_rules(result):
@@ -117,6 +124,19 @@ def _check(key, expected, result, runs):
                            if PurePosixPath(f["path"]).name.lower() == wanted})
         return (["sleuthkit"], "File modification date recovered from the image timeline", observed,
                 any(stamp.startswith(date) for stamp in observed))
+    if key == "deleted_files":
+        if kind != "image":
+            return "skip", f"Applies to image evidence; this case is {kind}"
+        observed = sorted(f["path"] for f in _findings(result, "sleuthkit", "filesystem_entry") if f["detail"].get("deleted"))
+        return ["sleuthkit"], "Deleted files listed from the filesystem image", observed, set(expected) <= set(observed)
+    if key == "mvt_records":
+        counts = _mvt_records(result)
+        observed = {name: counts.get(name, 0) for name in expected}
+        return ["mvt"], "Records per MVT module", observed, observed == expected
+    if key == "mvt_indicators":
+        alerts = [json.dumps(f["detail"], ensure_ascii=False) for f in _findings(result, "mvt", "indicator")]
+        observed = [value for value in expected if any(value in alert for alert in alerts)]
+        return ["mvt"], "Planted indicators reported by MVT", observed, observed == expected
     if key == "parameters":
         used = result.get("parameters", {})
         observed = {name: used.get(name) for name in expected}

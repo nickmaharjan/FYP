@@ -81,6 +81,7 @@ Gate status: (1) create/resume/review: done. (2) discover and install supported 
   - Evidence is hashed and copied several files at a time (about six times faster on small files), each tool's CPU time and peak memory are recorded, and the interactive report stays small enough to open. See [evaluation](evaluation.md).
   - A [usability test plan](usability-test.md) is ready; no session has been run.
   - Hashing, copying and unpacking show a percentage and stop on Cancel, which removes the incomplete copy. A case is refused at the start when the drive has too little free space.
+- January 2027: ext4, bug report and AndroidQF fixtures, a seven-case benchmark and a scripted desktop checklist complete the November to January testing milestone; see [milestone acceptance](evaluation.md#milestone-acceptance-31-december-2026-to-2-january-2027). AndroidQF folders are recognized automatically, and a stopped Docker is named as the reason when Plaso fails.
 - Still open: clean-machine install test; newer public Android images; performance and usability tests.
 
 ## Proposed work split to reach 50% by September 20, 2027
